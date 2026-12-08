@@ -90,6 +90,8 @@ public struct ProseConfig: Codable, Sendable, Equatable {
     public var rules: [String]
     /// Soft stylistic preferences applied when they improve the text.
     public var preferences: [String]
+    /// Live Coach: suggestions at typing pauses (off by default).
+    public var coach: CoachConfig
 
     public init(
         provider: LLMProvider = .ollama,
@@ -102,7 +104,8 @@ public struct ProseConfig: Codable, Sendable, Equatable {
         hotkey: HotkeyConfig = .default,
         forceClickEnabled: Bool = true,
         rules: [String] = ProseConfig.defaultRules,
-        preferences: [String] = ProseConfig.defaultPreferences
+        preferences: [String] = ProseConfig.defaultPreferences,
+        coach: CoachConfig = .default
     ) {
         self.provider = provider
         self.ollamaBaseURL = ollamaBaseURL
@@ -115,6 +118,7 @@ public struct ProseConfig: Codable, Sendable, Equatable {
         self.forceClickEnabled = forceClickEnabled
         self.rules = rules
         self.preferences = preferences
+        self.coach = coach
     }
 
     public static let `default` = ProseConfig()
@@ -130,7 +134,7 @@ public struct ProseConfig: Codable, Sendable, Equatable {
     ]
 
     private enum CodingKeys: String, CodingKey {
-        case provider, ollamaBaseURL, model, apiKey, temperature, systemPrompt, requestTimeout, hotkey, forceClickEnabled, rules, preferences
+        case provider, ollamaBaseURL, model, apiKey, temperature, systemPrompt, requestTimeout, hotkey, forceClickEnabled, rules, preferences, coach
     }
 
     /// Lenient decoding: every field is optional in JSON and falls back to the
@@ -150,6 +154,7 @@ public struct ProseConfig: Codable, Sendable, Equatable {
         self.forceClickEnabled = try c.decodeIfPresent(Bool.self, forKey: .forceClickEnabled) ?? d.forceClickEnabled
         self.rules = try c.decodeIfPresent([String].self, forKey: .rules) ?? d.rules
         self.preferences = try c.decodeIfPresent([String].self, forKey: .preferences) ?? d.preferences
+        self.coach = try c.decodeIfPresent(CoachConfig.self, forKey: .coach) ?? d.coach
     }
 
     /// The editing instruction. Deliberately strict about returning ONLY the
@@ -259,14 +264,22 @@ public enum ConfigLoader {
         // applied) > provider env vars > provider Keychain service. Keys never
         // land in config.json; the Keychain is their secure home.
         if config.apiKey?.isEmpty ?? true {
-            for name in config.provider.envVarNames {
-                if let v = environment[name], !v.isEmpty { config.apiKey = v; break }
-            }
-        }
-        if (config.apiKey?.isEmpty ?? true), let service = config.provider.keychainService {
-            config.apiKey = Keychain.read(service: service)
+            config.apiKey = resolveKey(for: config.provider, environment: environment)
         }
         return config
+    }
+
+    /// A provider's API key: its env vars first, then its Keychain service.
+    /// Used for the active provider and for a separate Live Coach provider.
+    public static func resolveKey(
+        for provider: LLMProvider,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        for name in provider.envVarNames {
+            if let v = environment[name], !v.isEmpty { return v }
+        }
+        if let service = provider.keychainService { return Keychain.read(service: service) }
+        return nil
     }
 
     /// Persist config to disk. The API key is deliberately stripped — it lives in

@@ -47,7 +47,11 @@ func printUsage() {
       prose [run]                 Launch the menu-bar app (default)
       prose selftest [opts]       Headless: capture→rewrite→stdout with the configured backend
       prose capture-test          Print the currently selected text (needs Accessibility)
+      prose coach-test [opts]     Headless Live Coach: coach a draft with the coach backend
+      prose coach-probe [--delay S]  After S seconds (default 3), print what the coach reads
+                                  from the focused field (needs Accessibility)
       prose snapshot [--out P]    Render the panel UI to a PNG (default /tmp/prose-panel.png)
+                                  --coach renders the Live Coach panel instead
       prose config                Show resolved configuration (key redacted)
       prose version
 
@@ -57,6 +61,10 @@ func printUsage() {
       --local          Force local Ollama (http://localhost:11434, llama3.2:3b)
       --model M        Override model
       --url U          Override Ollama base URL
+
+    OPTIONS (coach-test): --text, --provider, --model as above, plus
+      --app BUNDLE_ID  App the draft is typed in (default com.mitchellh.ghostty)
+      --window TITLE   Window title to pass as context
     """)
 }
 
@@ -76,6 +84,49 @@ func runSelftest() async -> Int32 {
     )
     await pipeline.runAndWait()
     return presenter.failed ? 1 : 0
+}
+
+let sampleDraft = "look at the prose app and add a feature that watches what i type and suggests a better prompt"
+
+@MainActor
+func runCoachTest() async -> Int32 {
+    var config = resolveConfig()
+    // CLI --provider/--model pick the coach backend directly.
+    if let p = flag("--provider").flatMap(LLMProvider.init(rawValue:)) { config.coach.provider = p }
+    if let m = flag("--model") { config.coach.model = m }
+    let backend = config.coachBackendConfig(keyLookup: { ConfigLoader.resolveKey(for: $0) })
+    let bundleID = flag("--app") ?? "com.mitchellh.ghostty"
+    let context = CoachContext(
+        appName: bundleID.split(separator: ".").last.map(String.init) ?? bundleID,
+        bundleID: bundleID,
+        windowTitle: flag("--window") ?? "",
+        isTerminal: config.coach.isTerminal(bundleID))
+    let draft = flag("--text") ?? sampleDraft
+    let message = CoachRequest.message(draft: draft, context: context)
+    FileHandle.standardError.write(Data("prose coach-test → \(backend.provider.displayName) model=\(backend.model.isEmpty ? "default" : backend.model)\n".utf8))
+
+    let started = Date()
+    do {
+        let raw = try await makeRewriter(config: backend).rewrite(message)
+        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        print("── draft ──\n\(draft)")
+        switch CoachSuggestion.parse(raw) {
+        case .noChange?:
+            print("── coach (\(ms)ms) ──\nLGTM: no change suggested")
+        case .improved(let intent, let missing, let text)?:
+            print("── coach (\(ms)ms) ──")
+            if let intent { print("Goal:  \(intent)") }
+            if let missing { print("Added: \(missing)") }
+            print("── suggestion ──\n\(text)")
+        case nil:
+            print("── raw (unparsed) ──\n\(raw)")
+            return 1
+        }
+        return 0
+    } catch {
+        FileHandle.standardError.write(Data("coach error: \(error.localizedDescription)\n".utf8))
+        return 1
+    }
 }
 
 @MainActor
@@ -117,15 +168,57 @@ func runCaptureTest() async -> Int32 {
 }
 
 @MainActor
+func runCoachProbe() -> Int32 {
+    guard Permissions.isAccessibilityTrusted else {
+        FileHandle.standardError.write(Data("Accessibility not granted to this terminal — grant it, or use the menu-bar app's log.\n".utf8))
+        return 2
+    }
+    let delay = flag("--delay").flatMap(Double.init) ?? 3
+    FileHandle.standardError.write(Data("focus the field to probe; reading in \(delay)s…\n".utf8))
+    Thread.sleep(forTimeInterval: delay)
+    let coach = ConfigLoader.load().coach
+    guard let app = NSWorkspace.shared.frontmostApplication else { print("no frontmost app"); return 1 }
+    let terminal = coach.isTerminal(app.bundleIdentifier)
+    print("app:       \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))  allowed=\(coach.isAllowed(app.bundleIdentifier)) terminal=\(terminal)")
+    guard let field = FocusedFieldReader.read(app: app, visibleOnly: terminal) else {
+        print("field:     none readable (no AX value on the focused element)")
+        return 1
+    }
+    print("window:    \(field.windowTitle)")
+    print("role:      \(field.role)  secure=\(field.isSecure)  caret=\(field.caret.map(String.init) ?? "?")  chars=\(field.value.count)")
+    print("caretRect: \(FocusedFieldReader.caretRect(of: field).map { NSStringFromRect($0) } ?? "unknown")")
+    if let draft = DraftExtractor.extract(value: field.value, caret: field.caret, terminal: terminal, maxCharacters: coach.maxCharacters) {
+        print("draft (\(draft.isWholeValue ? "whole field" : "partial"), \(draft.text.count) chars):\n\(draft.text)")
+    } else {
+        print("draft:     none\(terminal ? " (no Claude Code prompt box found in the visible text)" : "")")
+        print("── last 15 lines read ──")
+        print(field.value.components(separatedBy: "\n").suffix(15).joined(separator: "\n"))
+    }
+    return 0
+}
+
+@MainActor
 func runSnapshot() -> Int32 {
     let out = flag("--out") ?? "/tmp/prose-panel.png"
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     app.finishLaunching()
-    let presenter = PanelPresenter()
-    let original = flag("--text") ?? sampleText
-    let rewrite = "I think we should consider doing the deploy later tonight, if that works for everyone."
-    guard let image = presenter.renderForSnapshot(original: original, rewrite: rewrite, phase: .done),
+    let image: NSImage?
+    if hasFlag("--coach") {
+        let coach = CoachPanelPresenter()
+        coach.model.appName = "Ghostty"
+        coach.model.intent = "Add a live prompt coach to Prose"
+        coach.model.missing = "Where to read text, the trigger, the UI, the done criteria"
+        coach.model.suggestion = "In the Prose app (~/moxordo/prose), add a Live Coach: read the focused text field through Accessibility (not keystrokes), wait for a typing pause, and suggest a stronger prompt in a panel that does not take focus.\n\nDone when: it works in Ghostty's Claude Code prompt box, it never reads password fields, and `swift test` passes."
+        coach.model.canReplace = false
+        image = coach.renderForSnapshot()
+    } else {
+        let presenter = PanelPresenter()
+        let original = flag("--text") ?? sampleText
+        let rewrite = "I think we should consider doing the deploy later tonight, if that works for everyone."
+        image = presenter.renderForSnapshot(original: original, rewrite: rewrite, phase: .done)
+    }
+    guard let image,
           let tiff = image.tiffRepresentation,
           let rep = NSBitmapImageRep(data: tiff),
           let png = rep.representation(using: .png, properties: [:]) else {
@@ -241,6 +334,17 @@ case "diagnose":
 case "selftest":
     let code = await runSelftest()
     exit(code)
+
+case "coach-test":
+    let code = await runCoachTest()
+    exit(code)
+
+case "coach-probe":
+    #if canImport(AppKit)
+    exit(runCoachProbe())
+    #else
+    print("unsupported platform"); exit(2)
+    #endif
 
 case "capture-test":
     #if canImport(AppKit)

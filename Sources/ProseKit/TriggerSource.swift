@@ -153,9 +153,16 @@ public final class HotkeyTrigger: TriggerSource {
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private let signature = OSType(0x50524F53) // 'PROS'
+    /// Unique per instance. Every Carbon handler on the application target sees
+    /// every hot-key press, so each trigger must check that the press is its own
+    /// (the rewrite hotkey and the Live Coach apply hotkey coexist).
+    private let hotKeyIDValue: UInt32
+    private static var nextID: UInt32 = 1
 
     public init(config: HotkeyConfig) {
         self.config = config
+        self.hotKeyIDValue = HotkeyTrigger.nextID
+        HotkeyTrigger.nextID &+= 1
     }
 
     public func start(_ handler: @escaping @MainActor () -> Void) {
@@ -168,9 +175,16 @@ public final class HotkeyTrigger: TriggerSource {
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData -> OSStatus in
+            { _, event, userData -> OSStatus in
                 guard let userData else { return noErr }
                 let trigger = Unmanaged<HotkeyTrigger>.fromOpaque(userData).takeUnretainedValue()
+                var pressed = EventHotKeyID()
+                let status = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                    nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+                // Not ours: let the next handler (another HotkeyTrigger) see it.
+                guard status == noErr, pressed.signature == trigger.signature,
+                      pressed.id == trigger.hotKeyIDValue else { return OSStatus(eventNotHandledErr) }
                 let h = trigger.handler
                 Task { @MainActor in h?() }
                 return noErr
@@ -180,7 +194,7 @@ public final class HotkeyTrigger: TriggerSource {
             selfPtr,
             &eventHandler
         )
-        let hotKeyID = EventHotKeyID(signature: signature, id: 1)
+        let hotKeyID = EventHotKeyID(signature: signature, id: hotKeyIDValue)
         RegisterEventHotKey(
             config.keyCode,
             config.modifiers,
