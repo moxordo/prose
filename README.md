@@ -40,6 +40,44 @@ git clone https://github.com/moxordo/prose && cd prose
 
 Everything lives under the menu-bar **✨** icon (which may hide behind the notch if your menu bar is full): trigger a rewrite, open **Preferences… (⌘,)**, or quit.
 
+## Live Coach — suggestions while you type
+
+Turn on **Live Coach** in the ✨ menu. Prose then watches the focused text field in allowed apps. When you pause typing (1.5 s), it suggests a stronger version of the draft, usually a better prompt for an AI assistant. The panel never takes focus, so you keep typing.
+
+- **Keep typing** → the suggestion disappears. **⌥⌘↩** → Apply. **✕** → dismiss.
+- **Apply** selects the field's text (⌘A) and pastes the suggestion. In terminals and long documents, Apply copies the suggestion instead, because ⌘A would select the whole screen or document.
+- The panel shows **Goal** (what Prose thinks you want) and **Added** (the gaps it filled). Unknown details come back as `[questions in brackets]`, never as invented facts.
+
+**How it reads text.** It uses the Accessibility API, the same grant the rewrite uses. It does not log keystrokes, so it needs no Input Monitoring permission. It reads the field's value as the app renders it, so Korean and Japanese input-method composition, autocorrect, and pastes are already applied.
+
+**What it never reads.**
+- Apps outside `coach.allowedApps`. The default list: Ghostty, Terminal, iTerm2, Warp, Claude, ChatGPT, Slack, Linear, Notion, Notes, TextEdit. Browsers are left out. Add their bundle IDs to coach them.
+- Password fields, and any field while macOS Secure Input is on.
+- Terminal scrollback. In a terminal, only the visible Claude Code prompt box is sent: the `>` line between two `────` rules. A plain shell prompt is ignored.
+
+**Backend.** By default the coach uses your rewrite provider and model. Each pause sends one request. The CLI backends (`claude-subscription`, `codex-subscription`) start a process per request and take about 8–10 s. For near-instant suggestions, point the coach at a fast API model:
+
+```jsonc
+// ~/.config/prose/config.json
+"coach": {
+  "enabled": true,
+  "provider": "anthropic",        // omit to use the rewrite provider
+  "model": "claude-haiku-4-5",    // omit for the provider's default
+  "pauseSeconds": 1.5,
+  "minCharacters": 25,
+  "maxCharacters": 4000,
+  "allowedApps": ["com.mitchellh.ghostty", "com.anthropic.claudefordesktop"],
+  "applyHotkey": { "keyCode": 36, "modifiers": 2304, "label": "⌥⌘↩" }
+}
+```
+
+The coach keeps your **Rules** and drops your **Preferences**, which target copy-editing. Its prompt is built in. Set `coach.systemPrompt` to override it.
+
+**Debugging.**
+- `prose coach-probe` waits 3 s, then prints what the coach reads from the focused field. Run it from a terminal that has the Accessibility grant.
+- `prose coach-test --text "…" [--app BUNDLE_ID] [--provider P --model M]` coaches a draft headlessly.
+- Coach events go to `~/Library/Logs/Prose.log`, prefixed `coach:`.
+
 ## Preferences — teach it your style
 
 **Preferences… (⌘,)** opens an editor with two lists (one item per line):
@@ -94,6 +132,8 @@ Four stages, each behind a protocol with a real implementation and a test double
 ```bash
 prose run                 # menu-bar app (default)
 prose selftest [--local]  # headless capture→rewrite→stdout
+prose coach-test          # headless Live Coach on a sample draft
+prose coach-probe         # print what the coach reads from the focused field
 prose config              # show resolved config (key redacted)
 prose diagnose            # 20s force-click / event probe
 prose snapshot --out p.png

@@ -44,6 +44,8 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindow: NSWindow?
     private var recordMonitors: [Any] = []
     private var recordTap: CFMachPort?
+    private var liveCoach: LiveCoach?
+    private var coachMenuItem: NSMenuItem?
 
     public init(config: ProseConfig) {
         self.config = config
@@ -76,6 +78,7 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             triggers.append(fc)
         }
         armHotkey()
+        setupLiveCoach()
 
         let suppressUI = ProcessInfo.processInfo.environment["PROSE_SUPPRESS_AX_PROMPT"] == "1"
         if !suppressUI {
@@ -112,6 +115,37 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         hotkeyTrigger = trigger
         Log.write("hotkey armed: \(config.hotkey.label)")
+    }
+
+    /// Create the Live Coach. It runs only when `coach.enabled` is true.
+    private func setupLiveCoach() {
+        let coach = LiveCoach(config: config)
+        coach.onBusy = { [weak self] busy in self?.setBusyIcon(busy) }
+        liveCoach = coach
+        if config.coach.enabled { coach.start() }
+    }
+
+    /// Swap the menu-bar glyph while the coach waits on the model.
+    private func setBusyIcon(_ busy: Bool) {
+        let name = busy ? "sparkles" : "wand.and.stars"
+        if let image = NSImage(systemSymbolName: name, accessibilityDescription: "Prose") {
+            image.isTemplate = true
+            statusItem?.button?.image = image
+        }
+    }
+
+    @objc private func toggleLiveCoach() {
+        var updated = config
+        updated.coach.enabled.toggle()
+        ConfigLoader.save(updated)
+        config = ConfigLoader.load()
+        liveCoach?.update(config: config)
+        refreshMenuItems()
+        Log.write("coach: toggled \(config.coach.enabled ? "on" : "off") from menu")
+        if config.coach.enabled && !Permissions.isAccessibilityTrusted {
+            Permissions.ensureAccessibility(prompt: true)
+            startTrustPolling()
+        }
     }
 
     private func armForceClick() {
@@ -153,6 +187,7 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         config = ConfigLoader.load()
         buildPipeline()
         armHotkey()  // hotkey may have changed
+        liveCoach?.update(config: config)
         refreshMenuItems()
         Log.write("settings saved: rules=\(config.rules.count) prefs=\(config.preferences.count) provider=\(config.provider.rawValue) model=\(config.model) hotkey=\(config.hotkey.label)")
     }
@@ -193,6 +228,9 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let rewriteItem = action("Rewrite Selection", #selector(triggerNow))
         menu.addItem(rewriteItem)
         rewriteMenuItem = rewriteItem
+        let coachItem = action("Live Coach (suggest at typing pauses)", #selector(toggleLiveCoach))
+        menu.addItem(coachItem)
+        coachMenuItem = coachItem
         menu.addItem(action("Preferences…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
 
@@ -228,6 +266,7 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// state — the Accessibility grant, in particular, can flip after launch.
     private func refreshMenuItems() {
         rewriteMenuItem?.title = "Rewrite Selection  (\(config.hotkey.label))"
+        coachMenuItem?.state = config.coach.enabled ? .on : .off
         providerMenuItem?.title = config.provider.displayName
         modelMenuItem?.title = "Model: \(config.model.isEmpty ? "default" : config.model)"
         let trusted = Permissions.isAccessibilityTrusted
