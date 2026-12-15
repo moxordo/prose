@@ -6,6 +6,14 @@ All notable changes to Prose are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Live Coach** (menu toggle, off by default): at a typing pause in an allowed app, suggests a stronger version of the draft (usually a prompt) in a panel that never takes focus. ⌥⌘↩ applies, typing dismisses. Reads the focused field through Accessibility, not keystrokes, so input-method composition is already applied and no Input Monitoring grant is needed. Skips password fields and Secure Input. In terminals, reads only the Claude Code prompt box.
+- `coach` config block: `enabled`, `provider`, `model`, `pauseSeconds`, `minCharacters`, `maxCharacters`, `allowedApps`, `terminalApps`, `systemPrompt`, `applyHotkey`.
+- `prose coach-test`, `prose coach-probe`, `prose snapshot --coach`.
+
+### Fixed
+- `HotkeyTrigger` now handles only its own hot-key ID. Before, every Carbon handler fired on any registered hotkey, so a second hotkey would also have started a rewrite.
+
 ## [0.2.0] — 2026-08-31
 
 ### Added
