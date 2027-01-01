@@ -3,13 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 jobs:
   build:
     name: Build, test, bundle (macOS)
     runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -22,19 +22,15 @@ jobs:
       - name: Test (offline suite)
         run: swift test
 
-      - name: Bundle Prose.app (ad-hoc signed on CI)
-        run: scripts/bundle.sh release
+      - name: Package Prose.zip (universal, ad-hoc signed on CI)
+        run: scripts/package.sh
 
-      - name: Version matches tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          plist="dist/Prose.app/Contents/Info.plist"
-          v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
-          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Info.plist $v != tag ${GITHUB_REF_NAME}"; exit 1; }
+      - name: Install the package into a clean home
+        run: scripts/test-install.sh
 
-      - name: Upload bundle
+      - name: Upload package
         uses: actions/upload-artifact@v4
         with:
-          name: Prose.app-${{ github.sha }}
-          path: dist/Prose.app
+          name: Prose-${{ github.sha }}
+          path: dist/Prose.zip
           if-no-files-found: error

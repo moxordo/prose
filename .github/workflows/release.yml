@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Sign and publish Prose.zip
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version matches tag
+        run: |
+          v="$(grep -o 'current = "[^"]*"' Sources/ProseKit/Version.swift | cut -d'"' -f2)"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Version.swift $v != tag $GITHUB_REF_NAME"; exit 1; }
+
+      - name: Test (offline suite)
+        run: swift test
+
+      - name: Import the signing certificate
+        env:
+          SIGNING_P12: ${{ secrets.SIGNING_P12 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: |
+          [ -n "$SIGNING_P12" ] || { echo "::error::No SIGNING_P12 secret. Run scripts/setup-release-signing.sh once."; exit 1; }
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password="$(openssl rand -hex 16)"
+          printf %s "$SIGNING_P12" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          identity="$(security find-identity -p codesigning "$keychain" | grep -oE '[0-9A-F]{40}' | head -1)"
+          [ -n "$identity" ] || { echo "::error::No signing identity in SIGNING_P12"; exit 1; }
+          echo "PROSE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Package
+        run: scripts/package.sh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/Prose.zip dist/Prose.zip.sha256 --title "Prose $GITHUB_REF_NAME" --generate-notes --verify-tag

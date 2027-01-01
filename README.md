@@ -12,23 +12,36 @@ You teach it *your* style: editable **Rules** (hard constraints) and **Preferenc
 curl -fsSL https://raw.githubusercontent.com/moxordo/prose/main/install.sh | bash
 ```
 
-Builds from source on your machine (so Gatekeeper doesn't quarantine it) into `~/Applications/Prose.app`, writes a default config, and launches it. Then **grant Accessibility** when prompted (System Settings → Privacy & Security → Accessibility) — it's required to read your selection and post ⌘V.
+Downloads the latest release (Apple silicon and Intel, macOS 14+) into `~/Applications/Prose.app`, writes a default config, and launches it. It needs no Xcode. Then **grant Accessibility** when prompted (System Settings → Privacy & Security → Accessibility): Prose needs it to read your selection and post ⌘V.
 
-The installer signs the app with your **Apple Development / Developer ID** identity if you have one (override with `PROSE_SIGN_IDENTITY`), so the Accessibility grant survives rebuilds. Without one it falls back to an ad-hoc signature, which macOS keys to that exact build: after a rebuild, Prose still shows as ON in Accessibility but isn't trusted — use the app's **Reset & re-grant** button (or menu item) and switch it on again.
+**Update:** run the same command again. Your settings stay, and so does the Accessibility grant.
 
-Requirements: macOS 14+, Xcode Command Line Tools (`xcode-select --install`), and an [Ollama Cloud](https://ollama.com) key *or* a local Ollama.
+**Backend:** the installer picks the `claude` CLI if it is on this Mac, then `codex`, then Ollama Cloud. Change it in **Preferences… (⌘,)**.
 
-Uninstall: `curl -fsSL https://raw.githubusercontent.com/moxordo/prose/main/uninstall.sh | bash` (add `--purge` to also drop config + key).
+**Uninstall:** `curl -fsSL https://raw.githubusercontent.com/moxordo/prose/main/uninstall.sh | bash` (add `-s -- --purge` after `bash` to also drop the config and key).
+
+> Install with the command, not by downloading `Prose.zip` in a browser. Prose is not notarized, and macOS blocks un-notarized apps that a browser downloaded.
+
+### Move your settings to another Mac
+
+1. On the old Mac: ✨ → **Export Settings…**
+2. Send the file to the new Mac (AirDrop, iCloud Drive).
+3. On the new Mac: ✨ → **Import Settings…**
+
+The file holds your Rules, Preferences, backend, hotkeys, and Live Coach setup. It never holds API keys. On each Mac, sign in to the `claude` or `codex` CLI, or paste the key in Preferences. Prose tells you after the import if the backend is not ready.
+
+From a terminal: `~/Applications/Prose.app/Contents/MacOS/prose export FILE` and `… import FILE`. An import keeps the previous settings in `~/.config/prose/config.json.bak`.
 
 <details>
-<summary>Manual / from a clone</summary>
+<summary>Build from source</summary>
 
 ```bash
 git clone https://github.com/moxordo/prose && cd prose
 ./install.sh                 # build + install to ~/Applications + launch
-# or just build the bundle without installing:
-./scripts/bundle.sh release  # -> dist/Prose.app
+./scripts/bundle.sh release  # only build -> dist/Prose.app
 ```
+
+Needs the Xcode Command Line Tools. The build is signed with your **Apple Development / Developer ID** identity if you have one (override with `PROSE_SIGN_IDENTITY`), so the Accessibility grant survives rebuilds. Without one it gets an ad-hoc signature, and macOS can drop the grant after a rebuild: use **Reset & re-grant** in the app. Switching between a release and a source build changes the signature, so macOS asks for the grant once more.
 </details>
 
 ## Use
@@ -135,6 +148,8 @@ prose selftest [--local]  # headless capture→rewrite→stdout
 prose coach-test          # headless Live Coach on a sample draft
 prose coach-probe         # print what the coach reads from the focused field
 prose config              # show resolved config (key redacted)
+prose export [FILE]       # settings as JSON, without API keys
+prose import FILE         # replace settings (old ones -> config.json.bak)
 prose diagnose            # 20s force-click / event probe
 prose snapshot --out p.png
 ```
@@ -142,7 +157,9 @@ prose snapshot --out p.png
 ## Development
 
 ```bash
-swift build && swift test           # 18 offline tests
+swift build && swift test           # offline tests
+scripts/package.sh                  # universal dist/Prose.zip (needs Xcode)
+scripts/test-install.sh             # install that zip into a throwaway home
 # live tests (opt-in):
 PROSE_LIVE_OLLAMA=1 PROSE_OLLAMA_URL=https://ollama.com PROSE_MODEL=gemma3:27b PROSE_OLLAMA_KEY=… swift test --filter LiveOllamaTests
 ```
@@ -151,14 +168,18 @@ PROSE_LIVE_OLLAMA=1 PROSE_OLLAMA_URL=https://ollama.com PROSE_MODEL=gemma3:27b P
 
 - **Accessibility is mandatory and manual** — no app can self-grant it. A grant is keyed to the app's code-signing requirement; ad-hoc builds lose it on every rebuild (the launch dialog explains and offers **Reset & re-grant**, which runs `tccutil reset Accessibility com.moxordo.prose` and re-prompts). The launch log line records the signature kind.
 - **Force-click** is best-effort: macOS doesn't broadcast pressure events globally, so ⌥⌘R is the reliable trigger. Diagnostics land in `~/Library/Logs/Prose.log`.
-- Not sandboxed / not notarized → installs by building locally (no Gatekeeper quarantine).
+- Not sandboxed / not notarized → installs through `curl`, which sets no Gatekeeper quarantine flag.
 - Password/secure-input fields won't expose text (by design).
 
 ## Releasing
 
-1. Bump `ProseVersion.current` in `Sources/ProseKit/Version.swift` (it is stamped into `Info.plist` and printed by `prose version`).
+Once per repository: `scripts/setup-release-signing.sh` creates the self-signed release certificate and stores it as GitHub Actions secrets. Keep that certificate for all releases: a new one makes every Mac grant Accessibility again.
+
+Per release:
+
+1. Bump `ProseVersion.current` in `Sources/ProseKit/Version.swift`.
 2. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version.
-3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z` — CI checks the tag against `Info.plist` and uploads the bundle.
+3. Merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The Release workflow tests, signs, and publishes `Prose.zip`.
 
 ## License
 

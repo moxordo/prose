@@ -19,7 +19,16 @@ enum Subprocess {
         process.standardOutput = outPipe
         process.standardError = errPipe
         let out = PipeCollector(outPipe), err = PipeCollector(errPipe)
-        try process.run()
+        // Registered before launch. `waitUntilExit()` on another thread can miss
+        // the exit of a very short-lived child and then block forever.
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in exited.leave() }
+        do { try process.run() } catch {
+            process.terminationHandler = nil
+            exited.leave()
+            throw error
+        }
 
         let watchdog = Flag()
         if let timeout, timeout > 0 {
@@ -33,7 +42,9 @@ enum Subprocess {
                 DispatchQueue.global().asyncAfter(deadline: .now() + 2) { _ = kill(pid, SIGKILL) }
             }
         }
-        await Task.detached { process.waitUntilExit() }.value
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            exited.notify(queue: .global()) { done.resume() }
+        }
         // Collect what arrived; don't wait for EOF, which never comes if a
         // grandchild inherited the pipe (a login shell's helper, an MCP server).
         let outData = await Task.detached { out.finish(grace: 0.3) }.value

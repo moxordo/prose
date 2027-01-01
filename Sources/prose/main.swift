@@ -53,6 +53,8 @@ func printUsage() {
       prose snapshot [--out P]    Render the panel UI to a PNG (default /tmp/prose-panel.png)
                                   --coach renders the Live Coach panel instead
       prose config                Show resolved configuration (key redacted)
+      prose export [FILE]         Write settings as JSON (stdout without FILE; no API keys)
+      prose import FILE           Replace this Mac's settings; the old ones are backed up
       prose version
 
     OPTIONS (selftest):
@@ -130,7 +132,7 @@ func runCoachTest() async -> Int32 {
 }
 
 @MainActor
-func runConfig() {
+func runConfig() async {
     let config = resolveConfig()
     let hasKey = (config.apiKey?.isEmpty == false)
     print("""
@@ -144,9 +146,45 @@ func runConfig() {
     forceClick: \(config.forceClickEnabled)
     configFile: \(ConfigLoader.defaultPath.path)
     """)
+    print("backend:    \(await BackendCheck.problem(with: config) ?? "ready")")
     #if canImport(AppKit)
     print("accessibility: \(Permissions.isAccessibilityTrusted ? "granted" : "NOT granted")")
     #endif
+}
+
+func runExport() -> Int32 {
+    do {
+        // File settings only: env overrides belong to this shell, not to the next Mac.
+        let data = try PortableSettings.export(ConfigLoader.load(environment: [:]))
+        if arguments.count > 1 {
+            try data.write(to: URL(fileURLWithPath: arguments[1]), options: .atomic)
+            print("exported settings to \(arguments[1]) (API keys are not included)")
+        } else {
+            FileHandle.standardOutput.write(data + Data("\n".utf8))
+        }
+        return 0
+    } catch {
+        FileHandle.standardError.write(Data("export failed: \(error.localizedDescription)\n".utf8))
+        return 1
+    }
+}
+
+func runImport() async -> Int32 {
+    guard arguments.count > 1 else {
+        FileHandle.standardError.write(Data("usage: prose import FILE\n".utf8))
+        return 2
+    }
+    do {
+        try PortableSettings.install(Data(contentsOf: URL(fileURLWithPath: arguments[1])))
+        let config = ConfigLoader.load()
+        print("imported settings: \(config.rules.count) rules, \(config.preferences.count) preferences, \(config.provider.displayName)")
+        if let problem = await BackendCheck.problem(with: config) { print("backend not ready: \(problem)") }
+        print("If Prose is running, quit and reopen it to apply them.")
+        return 0
+    } catch {
+        FileHandle.standardError.write(Data("import failed: \(error.localizedDescription)\n".utf8))
+        return 1
+    }
 }
 
 #if canImport(AppKit)
@@ -322,7 +360,14 @@ case "version", "--version":
     print("prose \(ProseVersion.current)")
 
 case "config":
-    runConfig()
+    await runConfig()
+
+case "export":
+    exit(runExport())
+
+case "import":
+    let code = await runImport()
+    exit(code)
 
 case "diagnose":
     #if canImport(AppKit)
