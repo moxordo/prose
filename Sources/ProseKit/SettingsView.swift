@@ -75,7 +75,7 @@ public struct SettingsView: View {
                     Text("Model").font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         Picker("Model", selection: $modelChoice) {
-                            ForEach(provider.modelPresets, id: \.self) { Text($0).tag($0) }
+                            ForEach(provider.modelPresets, id: \.self) { Text($0.isEmpty ? "Default" : $0).tag($0) }
                             Text("Custom…").tag(Self.customTag)
                         }
                         .labelsHidden()

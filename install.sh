@@ -80,7 +80,7 @@ CFG="$HOME/.config/prose/config.json"
 if [ ! -f "$CFG" ]; then
   has() { [ -n "$(PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin" command -v "$1")" ]; }
   if has claude; then PROVIDER="claude-subscription"; MODEL="sonnet"
-  elif has codex; then PROVIDER="codex-subscription"; MODEL="gpt-5.6-sol"
+  elif has codex; then PROVIDER="codex-subscription"; MODEL=""
   else PROVIDER="ollama"; MODEL="gemma3:27b"; fi
   say "Writing default config ($PROVIDER) -> $CFG"
   mkdir -p "$(dirname "$CFG")"
