@@ -158,7 +158,7 @@ prose snapshot --out p.png
 
 ```bash
 swift build && swift test           # offline tests
-scripts/package.sh                  # universal dist/Prose.zip (needs Xcode)
+scripts/package.sh                  # universal dist/Prose.zip
 scripts/test-install.sh             # install that zip into a throwaway home
 # live tests (opt-in):
 PROSE_LIVE_OLLAMA=1 PROSE_OLLAMA_URL=https://ollama.com PROSE_MODEL=gemma3:27b PROSE_OLLAMA_KEY=… swift test --filter LiveOllamaTests
