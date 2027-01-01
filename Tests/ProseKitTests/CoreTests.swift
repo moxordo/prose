@@ -471,6 +471,20 @@ final class SubprocessTests: XCTestCase {
         XCTAssertEqual(r.code, 4)
     }
 
+    func testNeverMissesTheExitOfAFastProcess() async throws {
+        for _ in 0..<100 {
+            let r = try await Subprocess.run("/usr/bin/true", [], timeout: 5)
+            XCTAssertEqual(r.code, 0)
+        }
+    }
+
+    func testLaunchFailureThrows() async {
+        do {
+            _ = try await Subprocess.run("/nonexistent/tool", [])
+            XCTFail("expected a launch error")
+        } catch {}
+    }
+
     func testDoesNotWaitForOrphanedGrandchildren() async throws {
         // A background child inherits our pipes and outlives its parent; we must
         // return when the parent exits, not when the grandchild closes the pipe.

@@ -6,12 +6,22 @@ All notable changes to Prose are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] — 2027-01-02
+
 ### Added
 - **Live Coach** (menu toggle, off by default): at a typing pause in an allowed app, suggests a stronger version of the draft (usually a prompt) in a panel that never takes focus. ⌥⌘↩ applies, typing dismisses. Reads the focused field through Accessibility, not keystrokes, so input-method composition is already applied and no Input Monitoring grant is needed. Skips password fields and Secure Input. In terminals, reads only the Claude Code prompt box.
 - `coach` config block: `enabled`, `provider`, `model`, `pauseSeconds`, `minCharacters`, `maxCharacters`, `allowedApps`, `terminalApps`, `systemPrompt`, `applyHotkey`.
 - `prose coach-test`, `prose coach-probe`, `prose snapshot --coach`.
+- **Prebuilt releases**: `install.sh` downloads a universal (Apple silicon + Intel) app, so a new Mac needs no Xcode. Running it again updates Prose. A constant release certificate keeps the Accessibility grant across updates.
+- **Export / Import Settings** (menu, `prose export`, `prose import`) to move Rules, Preferences, and setup between Macs. API keys are never exported. An import backs up the previous settings.
+- `prose config` and Import report a backend that is not ready on this Mac (missing CLI or API key).
+
+### Changed
+- `install.sh` builds from source only in a clone or with `--source`. A failed download leaves the installed app in place.
+- On a new Mac, the installer picks the `claude` or `codex` CLI if present, and no longer asks for an Ollama key.
 
 ### Fixed
+- A rewrite could hang forever when the CLI behind it exited very fast: the exit was missed, and the timeout did not help.
 - `HotkeyTrigger` now handles only its own hot-key ID. Before, every Carbon handler fired on any registered hotkey, so a second hotkey would also have started a rewrite.
 
 ## [0.2.0] — 2026-08-31
@@ -39,6 +49,7 @@ All notable changes to Prose are documented here. The format follows
 - Force-click trigger (best-effort) with auto re-arm when Accessibility is granted.
 - `install.sh` / `uninstall.sh` build-from-source installer; CLI: `selftest`, `config`, `diagnose`, `snapshot`.
 
-[Unreleased]: https://github.com/moxordo/prose/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/moxordo/prose/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/moxordo/prose/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/moxordo/prose/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/moxordo/prose/releases/tag/v0.1.0

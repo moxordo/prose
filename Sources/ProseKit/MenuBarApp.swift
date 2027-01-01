@@ -1,6 +1,7 @@
 #if canImport(AppKit)
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// C-compatible CGEventTap callback (no Swift context capture). 34 == pressure.
 private func proseTapCallback(
@@ -192,6 +193,46 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Log.write("settings saved: rules=\(config.rules.count) prefs=\(config.preferences.count) provider=\(config.provider.rawValue) model=\(config.model) hotkey=\(config.hotkey.label)")
     }
 
+    // MARK: Moving settings between Macs
+
+    @objc private func exportSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = PortableSettings.defaultFileName
+        panel.message = "API keys are not included. They stay in this Mac's Keychain."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try PortableSettings.export(config).write(to: url, options: .atomic)
+            Log.write("settings exported")
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func importSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "This replaces the settings on this Mac. Prose keeps a backup of the current ones."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let imported = try PortableSettings.install(Data(contentsOf: url))
+            // An open Preferences window holds the old values; saving it would undo the import.
+            settingsWindow?.close()
+            settingsWindow = nil
+            applySettings(imported)
+            Task { @MainActor in
+                guard let problem = await BackendCheck.problem(with: self.config) else { return }
+                let alert = NSAlert()
+                alert.messageText = "Settings imported, but the backend is not ready"
+                alert.informativeText = problem
+                alert.runModal()
+            }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
     private func startTrustPolling() {
         trustTimer?.invalidate()
         trustTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
@@ -232,6 +273,8 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(coachItem)
         coachMenuItem = coachItem
         menu.addItem(action("Preferences…", #selector(openSettings), key: ","))
+        menu.addItem(action("Export Settings…", #selector(exportSettings)))
+        menu.addItem(action("Import Settings…", #selector(importSettings)))
         menu.addItem(.separator())
 
         let providerItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
