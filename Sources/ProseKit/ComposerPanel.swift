@@ -1,15 +1,16 @@
 #if canImport(AppKit)
 import AppKit
 
-/// The popup: a text box, what Prose understood, four scores, and at most two better prompts.
+/// The popup: a text box, what Prose understood, what would improve the draft, and one better version on request.
 ///
 /// The panel takes the keyboard without activating Prose, like Spotlight. The app
 /// you came from stays in front, so Return can paste straight into it.
 @MainActor
 public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
     static let width: CGFloat = 620
-    private static let side: CGFloat = 18, maxTextHeight: CGFloat = 220
-    private static let font = NSFont.systemFont(ofSize: 18)
+    private static let side: CGFloat = 18
+    /// Long text gets smaller, so that the popup stays a popup.
+    private static func font(for text: String) -> NSFont { .systemFont(ofSize: text.count > 220 ? 15 : 18) }
 
     private var suggester: ComposerSuggesting
     private var showsSuggestions: Bool
@@ -17,14 +18,15 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     private let background = NSVisualEffectView()
     private let scroll = NSScrollView()
     let textView = ComposerTextView()
+    private let previewScroll = NSScrollView(), previewText = NSTextView()
     private let sendButton = NSButton()
     private let divider = NSBox()
     private var rows: [NSView] = []
 
     private(set) var reading: PromptReading?
-    /// The prompt Return sends instead of the draft. nil until you pick one with ↓, so
-    /// Return never sends a prompt that appeared a moment before the key press.
-    private(set) var selected: Int?
+    /// The box shows the better version, and Return sends it. Only ↓ or a click turns
+    /// this on, so Return never sends a prompt that you have not seen.
+    private(set) var previewing = false
     private var pause: Timer?
     private var request: Task<Void, Never>?
     private var asked = ""
@@ -38,7 +40,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     private var readingWindow = false, windowFailed = false
     /// Reads the window behind the popup. Replaced in tests.
     var readWindow: (NSRunningApplication) async -> String? = { await WindowText.read($0) }
-    private var prompts: [String] { phase == .idle ? reading?.prompts ?? [] : [] }
+    private var better: String? { phase == .idle ? reading?.better : nil }
     /// Top edge on screen. It stays put while the popup grows downward.
     private var top: CGFloat = 0
 
@@ -102,7 +104,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         request = nil
         asked = ""
         notice = nil
-        selected = nil
+        previewing = false
         reading = nil
         phase = .idle
         // Window text lasts for one opening of the popup.
@@ -118,7 +120,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     func send() {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if let selected, prompts.indices.contains(selected) { text = prompts[selected] }
+        if previewing, let better { text = better }
         let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         recent[bundle] = Array(((recent[bundle] ?? []) + [text]).suffix(3))
         panel.orderOut(nil)
@@ -152,7 +154,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
 
     public func textDidChange(_ notification: Notification) {
         notice = nil
-        selected = nil
+        previewing = false
         asked = ""
         request?.cancel()
         // The old reading stays in place, dimmed, until the new one arrives. Its prompts
@@ -177,7 +179,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         asked = text
         request?.cancel()
         phase = reading == nil ? .reading : .stale
-        selected = nil
+        previewing = false
         layout()
         let context = PromptContext(app: app?.localizedName, recent: recent[app?.bundleIdentifier ?? ""] ?? [], window: windowText)
         let suggester = self.suggester, started = Date()
@@ -186,7 +188,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
                 let result = try await suggester.read(text, context: context)
                 guard let self, !Task.isCancelled, self.trimmed == text else { return }
                 let scores = PromptReading.Criterion.allCases.map { String(result.levels[$0] ?? 0) }.joined()
-                Log.write("composer: scores \(scores), \(result.prompts.count) prompts in \(Int(Date().timeIntervalSince(started) * 1000))ms")
+                Log.write("composer: scores \(scores), better=\(result.better != nil) in \(Int(Date().timeIntervalSince(started) * 1000))ms")
                 self.reading = result
                 self.phase = .idle
             } catch {
@@ -199,14 +201,29 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         }
     }
 
-    /// Puts a prompt in the box in place of the draft, to edit it.
-    func accept(_ index: Int) {
-        guard prompts.indices.contains(index) else { return }
-        let prompt = prompts[index]
+    /// Puts the better version in the box in place of the draft, to edit it.
+    func accept() {
+        guard let better else { return }
         // Through the text system and apart from the typing, so ⌘Z brings the draft back.
         textView.breakUndoCoalescing()
-        textView.insertText(prompt, replacementRange: NSRange(location: 0, length: (draft as NSString).length))
+        textView.insertText(better, replacementRange: NSRange(location: 0, length: (draft as NSString).length))
         textView.scrollToEndOfDocument(nil)
+    }
+
+    func setPreview(_ on: Bool) {
+        previewing = on && better != nil
+        layout()
+        if previewing { previewText.scroll(.zero) }
+    }
+
+    /// One screen up or down in a long preview. False at the end.
+    private func scrollPreview(by direction: CGFloat) -> Bool {
+        let clip = previewScroll.contentView, end = max(0, previewText.frame.height - clip.bounds.height)
+        let y = min(max(0, clip.bounds.minY + direction * clip.bounds.height * 0.8), end)
+        guard abs(y - clip.bounds.minY) > 1 else { return false }
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        previewScroll.reflectScrolledClipView(clip)
+        return true
     }
 
     private var canReadWindow: Bool { app != nil && !WindowText.isBlocked(app?.bundleIdentifier) && Permissions.isAccessibilityTrusted }
@@ -258,11 +275,10 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
                 view.insertNewlineIgnoringFieldEditor(nil)
             } else { send() }
         case #selector(NSResponder.cancelOperation(_:)): hide()
-        case #selector(NSResponder.insertTab(_:)): accept(selected ?? 0)
-        case #selector(NSResponder.moveDown(_:)) where atEnd && !prompts.isEmpty:
-            selected = min((selected ?? -1) + 1, prompts.count - 1); layout()
-        case #selector(NSResponder.moveUp(_:)) where atEnd && selected != nil:
-            selected = selected.flatMap { $0 > 0 ? $0 - 1 : nil }; layout()
+        case #selector(NSResponder.insertTab(_:)): accept()
+        case #selector(NSResponder.moveDown(_:)) where previewing: _ = scrollPreview(by: 1)
+        case #selector(NSResponder.moveUp(_:)) where previewing: if !scrollPreview(by: -1) { setPreview(false) }
+        case #selector(NSResponder.moveDown(_:)) where atEnd && better != nil: setPreview(true)
         default: return false
         }
         return true
@@ -288,7 +304,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         panel.contentView = background
 
         textView.delegate = self
-        textView.font = Self.font
+        textView.font = Self.font(for: "")
         textView.textColor = .labelColor
         textView.drawsBackground = false
         textView.isRichText = false
@@ -311,6 +327,24 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         scroll.scrollerStyle = .overlay
         background.addSubview(scroll)
 
+        // Not selectable, so a click cannot take the keyboard from the box.
+        previewText.isEditable = false
+        previewText.isSelectable = false
+        previewText.drawsBackground = false
+        previewText.textContainerInset = .zero
+        previewText.textContainer?.lineFragmentPadding = 0
+        previewText.textContainer?.widthTracksTextView = true
+        previewText.isVerticallyResizable = true
+        previewText.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        previewText.autoresizingMask = .width
+        previewText.setAccessibilityLabel("Better version")
+        previewScroll.documentView = previewText
+        previewScroll.drawsBackground = false
+        previewScroll.hasVerticalScroller = true
+        previewScroll.autohidesScrollers = true
+        previewScroll.scrollerStyle = .overlay
+        background.addSubview(previewScroll)
+
         sendButton.image = NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: "Send")?
             .withSymbolConfiguration(.init(pointSize: 26, weight: .regular))
         sendButton.isBordered = false
@@ -328,12 +362,24 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
 
     private func layout() {
         let textWidth = Self.width - Self.side * 2 - 42
-        let line = ceil(Self.font.boundingRectForFont.height)
-        var textHeight = line
-        if let container = textView.textContainer, let manager = textView.layoutManager {
-            textView.setFrameSize(NSSize(width: textWidth, height: textView.frame.height))
+        if !textView.hasMarkedText() { textView.font = Self.font(for: draft) }
+        let shown = previewing ? previewText : textView
+        if previewing, let reading, let better = reading.better {
+            let text = NSMutableAttributedString(string: better, attributes: [.font: Self.font(for: better), .foregroundColor: NSColor.labelColor])
+            for range in reading.added { text.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.35), range: range) }
+            previewText.textStorage?.setAttributedString(text)
+        }
+        // Transparent, not hidden: a hidden view loses the keyboard.
+        scroll.alphaValue = previewing ? 0 : 1
+        previewScroll.isHidden = !previewing
+        let font = shown.font ?? Self.font(for: "")
+        var textHeight = ceil(font.boundingRectForFont.height)
+        if let container = shown.textContainer, let manager = shown.layoutManager {
+            shown.setFrameSize(NSSize(width: textWidth, height: shown.frame.height))
             manager.ensureLayout(for: container)
-            textHeight = min(max(line, ceil(manager.usedRect(for: container).height)), Self.maxTextHeight)
+            // Whole lines only, so the top line is never cut in half.
+            let line = manager.defaultLineHeight(for: font)
+            textHeight = min(max(textHeight, ceil(manager.usedRect(for: container).height)), line * (previewing ? 16 : 7))
         }
         rows.forEach { $0.removeFromSuperview() }
         rows = makeRows()
@@ -341,6 +387,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         let boxHeight = textHeight + 34, height = boxHeight + listHeight
 
         scroll.frame = NSRect(x: Self.side, y: listHeight + 17, width: textWidth, height: textHeight)
+        previewScroll.frame = scroll.frame
         sendButton.frame = NSRect(x: Self.width - 46, y: listHeight + 13, width: 30, height: 30)
         sendButton.isEnabled = !trimmed.isEmpty
         sendButton.contentTintColor = sendButton.isEnabled ? .controlAccentColor : .tertiaryLabelColor
@@ -368,43 +415,48 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         }
         let goal = NSMutableAttributedString(string: "Goal  ", attributes: InfoRow.dim)
         goal.append(NSAttributedString(string: reading.goal, attributes: InfoRow.main))
-        if let unclear = reading.unclear { goal.append(NSAttributedString(string: "   Unclear: \(unclear)", attributes: InfoRow.dim)) }
+        if let unclear = reading.unclear {
+            let extra = NSAttributedString(string: "   Unclear: \(unclear)", attributes: InfoRow.dim)
+            // Half a remark helps nobody: all of it, or none.
+            if goal.size().width + extra.size().width < Self.width - 44 { goal.append(extra) }
+        }
+        var rows: [NSView] = previewing ? [] : [InfoRow(goal)]
+        rows += reading.weak.map { FixRow($0, level: reading.levels[$0] ?? 0, fix: reading.fixes[$0]) }
 
-        let scores = NSMutableAttributedString()
-        if reading.isGood {
-            scores.append(NSAttributedString(string: "✓ Good to send", attributes: InfoRow.small))
-        } else {
-            for c in PromptReading.Criterion.allCases {
-                let n = reading.levels[c] ?? 0
-                scores.append(NSAttributedString(string: c.rawValue + " ", attributes: InfoRow.small))
-                scores.append(NSAttributedString(
-                    string: String(repeating: "●", count: n) + String(repeating: "○", count: 3 - n) + "    ",
-                    attributes: n == 1 ? InfoRow.weak : InfoRow.small))
-            }
+        var left: [NSButton] = []
+        if previewing {
+            left = [link("↩ Send this", #selector(sendClicked)), link("⇥ Edit it", #selector(acceptClicked)), link("↑ Back to yours", #selector(backClicked))]
+        } else if reading.better != nil {
+            left = [link("↓ See the better version", #selector(previewClicked), strong: true)]
         }
-        let spoken = PromptReading.Criterion.allCases.map { "\($0.rawValue) \(reading.levels[$0] ?? 0) of 3" }.joined(separator: ", ")
-        var rows: [NSView] = [InfoRow(goal), InfoRow(scores, button: windowButton(), spoken: spoken)]
-        let live = prompts
-        rows += reading.prompts.enumerated().map { i, text in
-            SuggestionRow(
-                text: text, selected: !live.isEmpty && i == selected,
-                key: live.isEmpty ? nil : i == selected ? "↩" : selected == nil && i == 0 ? "⇥" : nil) { [weak self] in self?.accept(i) }
-        }
+        let note = reading.isGood ? "✓ Good to send" : reading.better != nil ? nil
+            : draft.count > PromptReader.maxRewrite ? "Long draft: scores only" : "No better version this time"
+        rows.append(FooterRow(note: note, left: left, right: previewing ? nil : windowButton()))
         if phase == .stale { rows.forEach { $0.alphaValue = 0.45 } }
         return rows
     }
+
+    private func link(_ title: String, _ action: Selector, strong: Bool = false, on: Bool = false) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.isBordered = false
+        button.refusesFirstResponder = true
+        button.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: strong ? .semibold : .regular),
+            .foregroundColor: on ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(strong ? 1 : 0.72),
+        ])
+        button.sizeToFit()
+        return button
+    }
+
+    @objc private func previewClicked() { setPreview(true) }
+    @objc private func backClicked() { setPreview(false) }
+    @objc private func acceptClicked() { accept() }
 
     private func windowButton() -> NSButton? {
         guard canReadWindow || snapshotApp != nil else { return nil }
         let name = snapshotApp ?? app?.localizedName ?? "window"
         let title = readingWindow ? "Reading \(name)…" : windowText != nil ? "✓ Using \(name)  ⌘L" : windowFailed ? "Could not read \(name)" : "Read \(name)  ⌘L"
-        let button = NSButton(title: title, target: self, action: #selector(windowClicked))
-        button.isBordered = false
-        button.refusesFirstResponder = true
-        button.attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 12),
-            .foregroundColor: windowText != nil ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.72),
-        ])
+        let button = link(title, #selector(windowClicked), on: windowText != nil)
         button.toolTip = windowText != nil
             ? "Prose sent this window's text to your model. Click to stop using it."
             : "Send the text of this window to your model, so Prose knows what you mean."
@@ -429,10 +481,10 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     // MARK: Snapshot
 
     /// Render offscreen for `prose snapshot --composer`.
-    public func renderForSnapshot(text: String, reading: PromptReading?, picked: Int? = nil, app: String? = nil, usingWindow: Bool = false) -> NSImage? {
+    public func renderForSnapshot(text: String, reading: PromptReading?, preview: Bool = false, app: String? = nil, usingWindow: Bool = false) -> NSImage? {
         textView.string = text
         self.reading = reading
-        selected = picked
+        previewing = preview && reading?.better != nil
         snapshotApp = app
         windowText = usingWindow ? "…" : nil
         layout()
@@ -474,69 +526,73 @@ final class ComposerTextView: NSTextView {
     }
 }
 
-/// One line of text that is not an action, with an optional button at the right.
+/// One line of text that is not an action.
 private final class InfoRow: NSView {
     static let main: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor]
     static let dim: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor.withAlphaComponent(0.6)]
     static let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor.withAlphaComponent(0.72)]
     static let weak: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.systemOrange]
 
-    init(_ text: NSAttributedString, button: NSButton? = nil, spoken: String? = nil) {
+    init(_ text: NSAttributedString) {
         let width = ComposerPanel.width - 16
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 28))
         let label = NSTextField(labelWithAttributedString: text)
         label.lineBreakMode = .byTruncatingTail
         label.toolTip = text.string
-        if let spoken { label.setAccessibilityLabel(spoken) }
-        let right = button.map { $0.frame.width + 12 } ?? 0
-        label.frame = NSRect(x: 10, y: 5, width: width - 20 - right, height: 18)
+        label.frame = NSRect(x: 10, y: 5, width: width - 20, height: 18)
         addSubview(label)
-        if let button {
-            button.setFrameOrigin(NSPoint(x: width - 10 - button.frame.width, y: 14 - button.frame.height / 2))
-            addSubview(button)
-        }
     }
 
     required init?(coder: NSCoder) { nil }
 }
 
-/// A better prompt. Two lines at most, and up to eight when picked, so you can read what you send.
-private final class SuggestionRow: NSView {
-    private let action: () -> Void
-
-    init(text: String, selected: Bool, key hint: String?, action: @escaping () -> Void) {
-        self.action = action
+/// One weak score, and what the better version does about it.
+private final class FixRow: NSView {
+    init(_ criterion: PromptReading.Criterion, level: Int, fix: String?) {
         let width = ComposerPanel.width - 16
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.isSelectable = false
-        label.font = .systemFont(ofSize: 14)
-        label.textColor = selected ? .labelColor : .labelColor.withAlphaComponent(0.8)
-        label.maximumNumberOfLines = selected ? 8 : 2
-        label.cell?.truncatesLastVisibleLine = true
-        label.preferredMaxLayoutWidth = width - 54
-        let height = ceil(label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width - 54, height: selected ? 140 : 36)).height ?? 18)
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 14))
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        if selected { layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor }
-        label.frame = NSRect(x: 10, y: 7, width: width - 54, height: height)
-        addSubview(label)
-        if let hint {
-            let key = NSTextField(labelWithString: hint)
-            key.font = .systemFont(ofSize: 13)
-            key.textColor = .secondaryLabelColor
-            key.frame = NSRect(x: width - 32, y: height - 11, width: 22, height: 18)
-            addSubview(key)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 26))
+        func add(_ text: String, x: CGFloat, width: CGFloat, _ attributes: [NSAttributedString.Key: Any]) {
+            let label = NSTextField(labelWithAttributedString: NSAttributedString(string: text, attributes: attributes))
+            label.lineBreakMode = .byTruncatingTail
+            label.toolTip = text
+            label.frame = NSRect(x: x, y: 4, width: width, height: 18)
+            label.setAccessibilityElement(false)
+            addSubview(label)
         }
+        add(criterion.rawValue, x: 10, width: 72, InfoRow.dim)
+        add(String(repeating: "●", count: level) + String(repeating: "○", count: 3 - level), x: 84, width: 48, level == 1 ? InfoRow.weak : InfoRow.small)
+        if let fix { add(fix, x: 138, width: width - 148, InfoRow.main) }
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel("Use: \(text)")
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("\(criterion.rawValue), \(level) of 3. \(fix ?? "")")
     }
 
     required init?(coder: NSCoder) { nil }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-    override func mouseDown(with event: NSEvent) { action() }
-    override func accessibilityPerformPress() -> Bool { action(); return true }
+}
+
+/// The keys you can press now.
+private final class FooterRow: NSView {
+    init(note: String?, left: [NSButton], right: NSButton?) {
+        let width = ComposerPanel.width - 16
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 30))
+        var x: CGFloat = 10
+        if let note {
+            let label = NSTextField(labelWithAttributedString: NSAttributedString(string: note, attributes: InfoRow.small))
+            label.setFrameOrigin(NSPoint(x: x - 2, y: 13 - label.frame.height / 2))
+            addSubview(label)
+            x = label.frame.maxX + 16
+        }
+        for button in left {
+            button.setFrameOrigin(NSPoint(x: x, y: 13 - button.frame.height / 2))
+            addSubview(button)
+            x = button.frame.maxX + 18
+        }
+        if let right {
+            right.setFrameOrigin(NSPoint(x: width - 10 - right.frame.width, y: 13 - right.frame.height / 2))
+            addSubview(right)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
 }
 #endif

@@ -9,7 +9,7 @@ All notable changes to Prose are documented here. The format follows
 ## [0.4.0] — 2027-01-02
 
 ### Added
-- **New prompt popup (⌥⌘P).** Write a prompt in a small box over any app. Return pastes it into that app. At a pause, Prose shows the goal it understood, scores the draft on four criteria, and offers up to two better prompts.
+- **New prompt popup (⌥⌘P).** Write a prompt in a small box over any app. Return pastes it into that app. At a pause, Prose shows the goal it understood, scores the draft on four criteria, lists what to improve, and opens a better version on request (↓).
 - **Read the window behind the popup (⌘L).** Sends its text, not a screenshot, and only when you press the key.
 
 ## [0.3.1] — 2027-01-02

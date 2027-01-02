@@ -48,8 +48,8 @@ Needs the Xcode Command Line Tools. The build is signed with your **Apple Develo
 
 Press **⌥⌘P** in any app. A small box opens. Write, then press **↩**: Prose pastes the text into the app you came from.
 
-- When you pause, Prose shows the goal it understood and scores the draft: **Clear**, **Complete**, **Correct**, **Prose** (one to three dots each).
-- If something is weak, it offers up to two better prompts. **↓** picks one, and **↩** then sends it instead of your draft. **⇥** or a click puts it in the box to edit. **⌘Z** brings your draft back.
+- When you pause, Prose shows the goal it understood and scores the draft: **Clear**, **Complete**, **Correct**, **Prose**. Only the weak scores show, each with what a better version would improve.
+- **↓** opens the better version in the box, with the additions highlighted. **↩** sends what the box shows. **⇥** lets you edit it, and **↑** goes back to your draft.
 - **⌘L** lets Prose read the text of the window behind the box, so it knows what "this" means. Press it again to take the text back.
 - **⇧↩** makes a new line. **Esc** closes the box and keeps your draft.
 - Change the shortcut in **Preferences…**. In `~/.config/prose/config.json`, `"composer": {"suggestions": false}` turns scores and prompts off, and `"model"` picks another model for them.
