@@ -6,6 +6,11 @@ All notable changes to Prose are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] — 2027-01-02
+
+### Added
+- **New prompt popup (⌥⌘P).** Write a prompt in a small box over any app. Return pastes it into that app. At a pause, Prose offers at most three short lines to add, and stays silent when the text works as it is.
+
 ## [0.3.1] — 2027-01-02
 
 ### Fixed

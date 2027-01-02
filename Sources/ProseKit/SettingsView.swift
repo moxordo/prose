@@ -17,6 +17,7 @@ public struct SettingsView: View {
     @State private var customModel: String
     @State private var temperature: Double
     @State private var hotkey: HotkeyConfig
+    @State private var composerHotkey: HotkeyConfig
 
     private let baseConfig: ProseConfig
     private let onSave: (ProseConfig) -> Void
@@ -43,6 +44,7 @@ public struct SettingsView: View {
         }
         _temperature = State(initialValue: config.temperature)
         _hotkey = State(initialValue: config.hotkey)
+        _composerHotkey = State(initialValue: config.composer.hotkey)
         self.onSave = onSave
         self.onClose = onClose
     }
@@ -103,6 +105,16 @@ public struct SettingsView: View {
                         .controlSize(.small)
                     Text("click, then press the keys")
                         .font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("New prompt shortcut").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    HotkeyRecorder(hotkey: $composerHotkey)
+                        .frame(width: 200, height: 24)
+                    Button("Reset") { composerHotkey = ComposerConfig.defaultHotkey }
+                        .controlSize(.small)
                 }
             }
 
@@ -205,6 +217,7 @@ public struct SettingsView: View {
             : modelChoice
         updated.temperature = temperature
         updated.hotkey = hotkey
+        updated.composer.hotkey = composerHotkey
 
         // Persist a freshly-entered key into the provider's Keychain service.
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)

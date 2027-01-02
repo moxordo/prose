@@ -7,7 +7,15 @@ import Foundation
 /// `xhigh`) makes every rewrite slow.
 public struct CodexSubscriptionRewriter: Rewriting {
     public let config: ProseConfig
-    public init(config: ProseConfig) { self.config = config }
+    let instruction: String
+    public init(config: ProseConfig) { self.init(config: config, instruction: Self.rewriteInstruction) }
+    /// `instruction` replaces the rewrite request for other uses of the backend.
+    init(config: ProseConfig, instruction: String) {
+        self.config = config
+        self.instruction = instruction
+    }
+
+    static let rewriteInstruction = "Rewrite the following text to improve it. Output ONLY the rewritten text — no preamble, no explanation, no quotes. Do not run commands or use tools; answer directly."
 
     /// Flags that turn `codex exec` into a plain model call — the Codex twin of
     /// `ClaudeSubscriptionRewriter.isolationArgs`, chosen against the same
@@ -45,7 +53,7 @@ public struct CodexSubscriptionRewriter: Rewriting {
 
         onEvent(.thinking("running codex…"))
         let prompt = config.composedSystemPrompt
-            + "\n\nRewrite the following text to improve it. Output ONLY the rewritten text — no preamble, no explanation, no quotes. Do not run commands or use tools; answer directly.\n\n---\n"
+            + "\n\n\(instruction)\n\n---\n"
             + input
 
         // Scratch dir: a neutral cwd (no AGENTS.md leaks in) that also holds the

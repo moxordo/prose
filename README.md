@@ -44,6 +44,16 @@ git clone https://github.com/moxordo/prose && cd prose
 Needs the Xcode Command Line Tools. The build is signed with your **Apple Development / Developer ID** identity if you have one (override with `PROSE_SIGN_IDENTITY`), so the Accessibility grant survives rebuilds. Without one it gets an ad-hoc signature, and macOS can drop the grant after a rebuild: use **Reset & re-grant** in the app. Switching between a release and a source build changes the signature, so macOS asks for the grant once more.
 </details>
 
+## New prompt — a popup to write in
+
+Press **⌥⌘P** in any app. A small box opens. Write, then press **↩**: Prose pastes the text into the app you came from.
+
+- When you pause, Prose can offer up to three short lines that make the prompt better. **⇥** adds the marked line, **↓ ↑** move, a click adds any line. Most short messages get no suggestion.
+- **⇧↩** makes a new line. **Esc** closes the box and keeps your draft.
+- Change the shortcut in **Preferences…**. In `~/.config/prose/config.json`, `"composer": {"suggestions": false}` turns the lines off and `"model"` picks another model for them.
+
+While the box is open and suggestions are on, each pause sends the draft to your backend. Nothing is read from other apps.
+
 ## Use
 
 1. Select text anywhere (Slack, Sublime, Terminal, a browser…).

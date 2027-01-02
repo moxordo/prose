@@ -47,6 +47,9 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var recordTap: CFMachPort?
     private var liveCoach: LiveCoach?
     private var coachMenuItem: NSMenuItem?
+    private var composer: ComposerPanel?
+    private var composerTrigger: HotkeyTrigger?
+    private var composerMenuItem: NSMenuItem?
 
     public init(config: ProseConfig) {
         self.config = config
@@ -79,6 +82,8 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             triggers.append(fc)
         }
         armHotkey()
+        composer = ComposerPanel(config: config)
+        armComposer()
         setupLiveCoach()
 
         let suppressUI = ProcessInfo.processInfo.environment["PROSE_SUPPRESS_AX_PROMPT"] == "1"
@@ -116,6 +121,19 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         hotkeyTrigger = trigger
         Log.write("hotkey armed: \(config.hotkey.label)")
+    }
+
+    private func armComposer() {
+        composerTrigger?.stop()
+        let trigger = HotkeyTrigger(config: config.composer.hotkey)
+        trigger.start { [weak self] in self?.composer?.toggle() }
+        composerTrigger = trigger
+        Log.write("composer armed: \(config.composer.hotkey.label)")
+    }
+
+    @objc private func openComposer() {
+        // Let the menu close first, or it takes the keyboard back.
+        DispatchQueue.main.async { [weak self] in self?.composer?.show() }
     }
 
     /// Create the Live Coach. It runs only when `coach.enabled` is true.
@@ -188,6 +206,8 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         config = ConfigLoader.load()
         buildPipeline()
         armHotkey()  // hotkey may have changed
+        composer?.update(config: config)
+        armComposer()
         liveCoach?.update(config: config)
         refreshMenuItems()
         Log.write("settings saved: rules=\(config.rules.count) prefs=\(config.preferences.count) provider=\(config.provider.rawValue) model=\(config.model) hotkey=\(config.hotkey.label)")
@@ -266,6 +286,9 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let menu = NSMenu()
         menu.delegate = self  // refresh dynamic items each time the menu opens
+        let composerItem = action("New Prompt", #selector(openComposer))
+        menu.addItem(composerItem)
+        composerMenuItem = composerItem
         let rewriteItem = action("Rewrite Selection", #selector(triggerNow))
         menu.addItem(rewriteItem)
         rewriteMenuItem = rewriteItem
@@ -309,6 +332,7 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// state — the Accessibility grant, in particular, can flip after launch.
     private func refreshMenuItems() {
         rewriteMenuItem?.title = "Rewrite Selection  (\(config.hotkey.label))"
+        composerMenuItem?.title = "New Prompt  (\(config.composer.hotkey.label))"
         coachMenuItem?.state = config.coach.enabled ? .on : .off
         providerMenuItem?.title = config.provider.displayName
         modelMenuItem?.title = "Model: \(config.model.isEmpty ? "default" : config.model)"
@@ -350,7 +374,8 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             If Prose already shows as ON in the list, that grant belongs to an older build (\(staleNote)). Use “Reset & re-grant”, then switch Prose on again. No relaunch needed — Prose re-arms itself.
             """
         alert.informativeText = """
-            Select text in any app, then force-click it — or press \(config.hotkey.label) — to get a clearer rewrite.
+            Press \(config.composer.hotkey.label) in any app to write a prompt.
+            Select text, then press \(config.hotkey.label) or force-click it, to get a clearer rewrite.
 
             The ✨ icon lives in your menu bar (it may be hidden behind the notch if your menu bar is full). Use it to trigger a rewrite or quit.
 
