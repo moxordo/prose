@@ -48,11 +48,13 @@ Needs the Xcode Command Line Tools. The build is signed with your **Apple Develo
 
 Press **⌥⌘P** in any app. A small box opens. Write, then press **↩**: Prose pastes the text into the app you came from.
 
-- When you pause, Prose can offer up to three short lines that make the prompt better. **↓** picks a line, and **↩** then sends your text with that line. **⇥** or a click adds a line without sending. Most short messages get no suggestion.
+- When you pause, Prose shows the goal it understood and scores the draft: **Clear**, **Complete**, **Correct**, **Prose** (one to three dots each).
+- If something is weak, it offers up to two better prompts. **↓** picks one, and **↩** then sends it instead of your draft. **⇥** or a click puts it in the box to edit. **⌘Z** brings your draft back.
+- **⌘L** lets Prose read the text of the window behind the box, so it knows what "this" means. Press it again to take the text back.
 - **⇧↩** makes a new line. **Esc** closes the box and keeps your draft.
-- Change the shortcut in **Preferences…**. In `~/.config/prose/config.json`, `"composer": {"suggestions": false}` turns the lines off and `"model"` picks another model for them.
+- Change the shortcut in **Preferences…**. In `~/.config/prose/config.json`, `"composer": {"suggestions": false}` turns scores and prompts off, and `"model"` picks another model for them.
 
-While the box is open and suggestions are on, each pause sends the draft to your backend. Nothing is read from other apps.
+**What your backend gets:** at each pause, the draft, the name of the app behind the box, and the last three prompts you sent to that app from the box. Prose keeps those prompts in memory only. Window text goes along only after you press ⌘L, and only until the box closes. It is text, never a screenshot. Prose never reads password managers or password fields. It masks common API keys and passwords in window text, but it cannot catch every secret.
 
 ## Use
 

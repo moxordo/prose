@@ -28,69 +28,12 @@ public struct ComposerConfig: Codable, Sendable, Equatable {
     }
 }
 
-public enum ComposerSuggestions {
-    public static let limit = 3
-    static let maxLength = 90
-    static let minDraft = 12
-
-    static let systemPrompt = """
-        A person is writing a prompt for an AI tool, or a message, in a tiny popup. \
-        You see the draft at a pause. Offer lines they can add with one key.
-
-        First decide: does the draft start a piece of work, or is it a quick turn in a \
-        conversation? Reply with exactly NONE when it is:
-        - a reply, an approval, a question, or a short instruction that works as it is;
-        - too unfinished to know what they want;
-        - already clear about what matters.
-
-        A draft that starts open-ended work but leaves the goal vague ("make this better", \
-        "let's take it further") does need help, even though you cannot see what "this" is. \
-        Offer lines that make the AI pin the work down, such as proposing options to choose \
-        from, naming the weakest part first, or agreeing on what done means.
-
-        Otherwise reply with 1 to 3 lines, most useful first. Each line:
-        - has at most 10 words, and is an instruction to the AI, ready to send as written;
-        - makes the result clearly better: a limit, an output format, a done check, a tone;
-        - is specific to this draft. Leave out advice that fits every prompt;
-        - states only what is safe to assume. Never invent facts, names, or numbers that matter;
-        - is never a question, a placeholder, or a comment to the person.
-
-        Write in the language of the draft. Output only the lines: no numbering, \
-        bullets, quotes, or labels. Never answer the draft or carry it out.
-        """
-
-    static func message(for draft: String) -> String { "Draft:\n<<<\n\(draft.suffix(6000))\n>>>" }
-
-    /// Model output → lines worth showing. Code enforces the limits, so a chatty
-    /// reply can never make the popup noisy.
-    static func parse(_ raw: String, draft: String) -> [String] {
-        var out: [String] = []
-        for line in raw.components(separatedBy: .newlines) {
-            var s = line.trimmingCharacters(in: .whitespaces)
-            s = s.replacingOccurrences(of: #"^([-*•]|\d+[.)])\s+"#, with: "", options: .regularExpression)
-            s = s.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”` "))
-            if s.uppercased().hasPrefix("NONE") { break }
-            guard !s.isEmpty, s.count <= maxLength, !s.hasSuffix("?"), !s.hasSuffix("？"), !s.hasSuffix(":"), !s.contains("["),
-                  draft.range(of: s, options: .caseInsensitive) == nil,
-                  !out.contains(where: { $0.caseInsensitiveCompare(s) == .orderedSame }) else { continue }
-            out.append(s)
-            if out.count == limit { break }
-        }
-        return out
-    }
-
-    /// What Tab inserts at the end of `draft`: the line, on a line of its own.
-    static func insertion(of line: String, after draft: String) -> String {
-        draft.isEmpty || draft.hasSuffix("\n") ? line : "\n" + line
-    }
-}
-
-/// Produces the suggestions with the user's backend.
+/// Reads a draft with the user's backend.
 protocol ComposerSuggesting: AnyObject, Sendable {
     /// Called when the popup opens and closes, to start and drop a waiting process.
     func prepare()
     func release()
-    func suggest(for draft: String) async throws -> [String]
+    func read(_ draft: String, context: PromptContext) async throws -> PromptReading
 }
 
 func makeComposerSuggester(config: ProseConfig) -> ComposerSuggesting {
@@ -105,7 +48,7 @@ final class BackendSuggester: ComposerSuggesting {
 
     init(config: ProseConfig) {
         var c = config
-        c.systemPrompt = ComposerSuggestions.systemPrompt
+        c.systemPrompt = PromptReader.systemPrompt
         c.rules = []
         c.preferences = []
         if let model = config.composer.model { c.model = model }
@@ -116,8 +59,8 @@ final class BackendSuggester: ComposerSuggesting {
 
     func prepare() {}
     func release() {}
-    func suggest(for draft: String) async throws -> [String] {
-        ComposerSuggestions.parse(try await rewriter.rewrite(ComposerSuggestions.message(for: draft)), draft: draft)
+    func read(_ draft: String, context: PromptContext) async throws -> PromptReading {
+        try PromptReader.parse(try await rewriter.rewrite(PromptReader.message(for: draft, context: context)), draft: draft)
     }
 }
 
@@ -159,16 +102,16 @@ final class WarmClaudeSuggester: ComposerSuggesting, @unchecked Sendable {
         }
         var env = await CLIEnvironment.environment(for: claude)
         env["MAX_THINKING_TOKENS"] = "0"
-        return try ClaudeStreamProcess(executable: claude, model: model, system: ComposerSuggestions.systemPrompt, environment: env)
+        return try ClaudeStreamProcess(executable: claude, model: model, system: PromptReader.systemPrompt, environment: env)
     }
 
-    func suggest(for draft: String) async throws -> [String] {
+    func read(_ draft: String, context: PromptContext) async throws -> PromptReading {
         let ready: ClaudeStreamProcess? = lock.withLock { defer { waiting = nil }; return waiting }
         let process: ClaudeStreamProcess
         if let ready, ready.isRunning { process = ready } else { process = try await start() }
         Task { await refill() }
         return try await withTaskCancellationHandler {
-            ComposerSuggestions.parse(try await process.ask(ComposerSuggestions.message(for: draft)), draft: draft)
+            try PromptReader.parse(try await process.ask(PromptReader.message(for: draft, context: context)), draft: draft)
         } onCancel: { process.kill() }
     }
 }

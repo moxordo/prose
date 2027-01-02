@@ -52,7 +52,7 @@ func printUsage() {
                                   from the focused field (needs Accessibility)
       prose snapshot [--out P]    Render the panel UI to a PNG (default /tmp/prose-panel.png)
                                   --coach renders the Live Coach panel instead
-                                  --composer renders the prompt popup [--text T] [--quiet] [--picked N]
+                                  --composer renders the prompt popup [--text T] [--quiet] [--picked N] [--window]
       prose config                Show resolved configuration (key redacted)
       prose export [FILE]         Write settings as JSON (stdout without FILE; no API keys)
       prose import FILE           Replace this Mac's settings; the old ones are backed up
@@ -244,10 +244,17 @@ func runSnapshot() -> Int32 {
     app.finishLaunching()
     let image: NSImage?
     if hasFlag("--composer") {
+        let quiet = hasFlag("--quiet")
         image = ComposerPanel(config: .default).renderForSnapshot(
-            text: flag("--text") ?? "write a launch email for users who stopped paying",
-            suggestions: hasFlag("--quiet") ? [] : ["Keep it under 120 words, with one button.", "Give 3 subject lines.", "Do not blame them for leaving."],
-            picked: flag("--picked").flatMap(Int.init))
+            text: flag("--text") ?? (quiet ? "looks good, ship it" : "Does this work properly now"),
+            reading: quiet
+                ? PromptReading(goal: "approve it and have it shipped", levels: [.clear: 3, .complete: 3, .correct: 3, .prose: 3])
+                : PromptReading(
+                    goal: "check that the last change works", unclear: "which change",
+                    levels: [.clear: 1, .complete: 1, .correct: 3, .prose: 2],
+                    prompts: ["Does the last change work now? Run it and show me the result.",
+                              "Test the last change end to end, then list anything that still fails and the most likely cause of each."]),
+            picked: flag("--picked").flatMap(Int.init), app: "Ghostty", usingWindow: hasFlag("--window"))
     } else if hasFlag("--coach") {
         let coach = CoachPanelPresenter()
         coach.model.appName = "Ghostty"
