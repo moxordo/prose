@@ -22,7 +22,9 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     private var rows: [SuggestionRow] = []
 
     private(set) var suggestions: [String] = []
-    private(set) var selected = 0
+    /// The line Return sends along. nil until you pick one with ↓, so Return never
+    /// adds a line that appeared a moment before the key press.
+    private(set) var selected: Int?
     private var pause: Timer?
     private var request: Task<Void, Never>?
     private var asked = ""
@@ -88,6 +90,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         request = nil
         asked = ""
         notice = nil
+        selected = nil
         suggester.release()
         panel.orderOut(nil)
     }
@@ -95,8 +98,11 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     public func windowDidResignKey(_ notification: Notification) { if isVisible { hide() } }
 
     func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let selected, suggestions.indices.contains(selected) {
+            text += ComposerSuggestions.insertion(of: suggestions[selected], after: text)
+        }
         let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         panel.orderOut(nil)
         let pasted = deliver(text)
@@ -132,7 +138,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         // Old lines stay while you add to the draft, and go when you start over.
         if text.trimmingCharacters(in: .whitespacesAndNewlines).count < ComposerSuggestions.minDraft { suggestions = [] }
         suggestions.removeAll { text.contains($0) }
-        selected = min(selected, max(0, suggestions.count - 1))
+        selected = nil
         layout()
         schedule()
     }
@@ -154,13 +160,13 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         request = Task { [weak self] in
             do {
                 let lines = try await suggester.suggest(for: text)
-                guard let self, !Task.isCancelled else { return }
+                // A picked line must not change under the finger that is about to press Return.
+                guard let self, !Task.isCancelled, self.selected == nil else { return }
                 let now = self.draft
                 // You rewrote the draft in the meantime: the next pause asks again.
                 guard now.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(text) else { return }
                 Log.write("composer: \(lines.count) suggestions in \(Int(Date().timeIntervalSince(started) * 1000))ms")
                 self.suggestions = lines.filter { !now.contains($0) }
-                self.selected = 0
                 self.layout()
             } catch {
                 // Writing must go on without the model, so a failure only reaches the log.
@@ -172,7 +178,6 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     func accept(_ index: Int) {
         guard suggestions.indices.contains(index) else { return }
         let line = suggestions.remove(at: index)
-        selected = min(index, max(0, suggestions.count - 1))
         let end = NSRange(location: (draft as NSString).length, length: 0)
         // Through the text system, so ⌘Z takes it out again.
         textView.insertText(ComposerSuggestions.insertion(of: line, after: draft), replacementRange: end)
@@ -190,11 +195,11 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
                 view.insertNewlineIgnoringFieldEditor(nil)
             } else { send() }
         case #selector(NSResponder.cancelOperation(_:)): hide()
-        case #selector(NSResponder.insertTab(_:)): accept(selected)
+        case #selector(NSResponder.insertTab(_:)): accept(selected ?? 0)
         case #selector(NSResponder.moveDown(_:)) where atEnd && !suggestions.isEmpty:
-            selected = min(selected + 1, suggestions.count - 1); layout()
-        case #selector(NSResponder.moveUp(_:)) where atEnd && selected > 0:
-            selected -= 1; layout()
+            selected = min((selected ?? -1) + 1, suggestions.count - 1); layout()
+        case #selector(NSResponder.moveUp(_:)) where atEnd && selected != nil:
+            selected = selected.flatMap { $0 > 0 ? $0 - 1 : nil }; layout()
         default: return false
         }
         return true
@@ -279,7 +284,9 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
 
         rows.forEach { $0.removeFromSuperview() }
         rows = lines.enumerated().map { i, text in
-            let row = SuggestionRow(text: text, selected: notice == nil && i == selected, plain: notice != nil) { [weak self] in self?.accept(i) }
+            let row = SuggestionRow(
+                text: text, selected: notice == nil && i == selected, plain: notice != nil,
+                key: notice != nil ? nil : i == selected ? "↩" : selected == nil && i == 0 ? "⇥" : nil) { [weak self] in self?.accept(i) }
             row.frame = NSRect(x: 8, y: listHeight - 7 - CGFloat(i + 1) * Self.rowHeight, width: Self.width - 16, height: Self.rowHeight)
             background.addSubview(row)
             return row
@@ -303,9 +310,10 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
     // MARK: Snapshot
 
     /// Render offscreen for `prose snapshot --composer`.
-    public func renderForSnapshot(text: String, suggestions: [String]) -> NSImage? {
+    public func renderForSnapshot(text: String, suggestions: [String], picked: Int? = nil) -> NSImage? {
         textView.string = text
         self.suggestions = suggestions
+        selected = picked
         layout()
         background.layoutSubtreeIfNeeded()
         guard let rep = background.bitmapImageRepForCachingDisplay(in: background.bounds) else { return nil }
@@ -346,7 +354,7 @@ private final class SuggestionRow: NSView {
     private let action: () -> Void
     private let plain: Bool
 
-    init(text: String, selected: Bool, plain: Bool, action: @escaping () -> Void) {
+    init(text: String, selected: Bool, plain: Bool, key hint: String?, action: @escaping () -> Void) {
         self.action = action
         self.plain = plain
         super.init(frame: .zero)
@@ -359,8 +367,8 @@ private final class SuggestionRow: NSView {
         label.lineBreakMode = .byTruncatingTail
         label.frame = NSRect(x: 10, y: 7, width: ComposerPanel.width - 16 - 54, height: 18)
         addSubview(label)
-        if selected {
-            let key = NSTextField(labelWithString: "⇥")
+        if let hint {
+            let key = NSTextField(labelWithString: hint)
             key.font = .systemFont(ofSize: 13)
             key.textColor = .secondaryLabelColor
             key.frame = NSRect(x: ComposerPanel.width - 16 - 32, y: 7, width: 22, height: 18)

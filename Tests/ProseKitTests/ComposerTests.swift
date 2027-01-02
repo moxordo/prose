@@ -81,9 +81,35 @@ final class ComposerPanelTests: XCTestCase {
         XCTAssertEqual(fake.drafts, ["write a launch email"])
         XCTAssertEqual(panel.suggestions.count, 2)
         press(#selector(NSResponder.moveDown(_:)))
+        press(#selector(NSResponder.moveDown(_:)))
         press(#selector(NSResponder.insertTab(_:)))
         XCTAssertEqual(panel.draft, "write a launch email\nNo hype words.")
         XCTAssertEqual(panel.suggestions, ["Keep it under 120 words."])
+    }
+
+    private func showLines() async {
+        fake.lines = ["Keep it under 120 words.", "No hype words."]
+        panel.show()
+        type("write a launch email")
+        for _ in 0..<50 where panel.suggestions.isEmpty { await wait(0.1) }
+    }
+
+    func testReturnSendsThePickedLine() async {
+        await showLines()
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(panel.selected, 0)
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(delivered, ["write a launch email\nKeep it under 120 words."])
+    }
+
+    func testReturnWithoutAPickSendsOnlyTheDraft() async {
+        await showLines()
+        XCTAssertNil(panel.selected)
+        press(#selector(NSResponder.moveDown(_:)))
+        press(#selector(NSResponder.moveUp(_:)))
+        XCTAssertNil(panel.selected)
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(delivered, ["write a launch email"])
     }
 
     func testShortDraftNeverAsks() async {

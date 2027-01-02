@@ -52,7 +52,7 @@ func printUsage() {
                                   from the focused field (needs Accessibility)
       prose snapshot [--out P]    Render the panel UI to a PNG (default /tmp/prose-panel.png)
                                   --coach renders the Live Coach panel instead
-                                  --composer renders the prompt popup [--text T] [--quiet]
+                                  --composer renders the prompt popup [--text T] [--quiet] [--picked N]
       prose config                Show resolved configuration (key redacted)
       prose export [FILE]         Write settings as JSON (stdout without FILE; no API keys)
       prose import FILE           Replace this Mac's settings; the old ones are backed up
@@ -246,7 +246,8 @@ func runSnapshot() -> Int32 {
     if hasFlag("--composer") {
         image = ComposerPanel(config: .default).renderForSnapshot(
             text: flag("--text") ?? "write a launch email for users who stopped paying",
-            suggestions: hasFlag("--quiet") ? [] : ["Keep it under 120 words, with one button.", "Give 3 subject lines.", "Do not blame them for leaving."])
+            suggestions: hasFlag("--quiet") ? [] : ["Keep it under 120 words, with one button.", "Give 3 subject lines.", "Do not blame them for leaving."],
+            picked: flag("--picked").flatMap(Int.init))
     } else if hasFlag("--coach") {
         let coach = CoachPanelPresenter()
         coach.model.appName = "Ghostty"

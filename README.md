@@ -48,7 +48,7 @@ Needs the Xcode Command Line Tools. The build is signed with your **Apple Develo
 
 Press **⌥⌘P** in any app. A small box opens. Write, then press **↩**: Prose pastes the text into the app you came from.
 
-- When you pause, Prose can offer up to three short lines that make the prompt better. **⇥** adds the marked line, **↓ ↑** move, a click adds any line. Most short messages get no suggestion.
+- When you pause, Prose can offer up to three short lines that make the prompt better. **↓** picks a line, and **↩** then sends your text with that line. **⇥** or a click adds a line without sending. Most short messages get no suggestion.
 - **⇧↩** makes a new line. **Esc** closes the box and keeps your draft.
 - Change the shortcut in **Preferences…**. In `~/.config/prose/config.json`, `"composer": {"suggestions": false}` turns the lines off and `"model"` picks another model for them.
 
