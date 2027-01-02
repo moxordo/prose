@@ -59,7 +59,8 @@ All notable changes to Prose are documented here. The format follows
 - Force-click trigger (best-effort) with auto re-arm when Accessibility is granted.
 - `install.sh` / `uninstall.sh` build-from-source installer; CLI: `selftest`, `config`, `diagnose`, `snapshot`.
 
-[Unreleased]: https://github.com/moxordo/prose/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/moxordo/prose/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/moxordo/prose/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/moxordo/prose/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/moxordo/prose/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/moxordo/prose/compare/v0.1.0...v0.2.0
