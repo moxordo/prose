@@ -66,20 +66,29 @@ public enum PortableSettings {
 /// Settings move between Macs, but CLI logins and API keys do not. This says
 /// what the current Mac still needs.
 public enum BackendCheck {
+    /// Like `problem`, and then sends one short request, so a missing sign-in shows up too.
+    public static func liveProblem(with config: ProseConfig) async -> String? {
+        if let problem = await problem(with: config) { return problem }
+        do {
+            _ = try await makeComposerSuggester(config: config).read("Write a short test message", context: PromptContext())
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
     /// nil when the backend looks usable. Does not test the login itself.
     public static func problem(with config: ProseConfig) async -> String? {
         switch config.provider {
         case .claudeSubscription:
             return await CLIEnvironment.resolve("claude") == nil
-                ? "The `claude` CLI is not installed on this Mac. Install it and sign in, or choose another backend in Preferences." : nil
+                ? "The `claude` CLI is not installed on this Mac. Install it and sign in, or choose another AI in Settings." : nil
         case .codexSubscription:
             return await CLIEnvironment.resolve("codex") == nil
-                ? "The `codex` CLI is not installed on this Mac. Install it and run `codex login`, or choose another backend in Preferences." : nil
+                ? "The `codex` CLI is not installed on this Mac. Install it and run `codex login`, or choose another AI in Settings." : nil
         case .ollama where !config.normalizedBaseURL.contains("ollama.com"):
             return nil  // a local Ollama needs no key
         case .anthropicAPI, .openai, .ollama:
             return config.apiKey?.isEmpty ?? true
-                ? "No API key for \(config.provider.displayName) on this Mac. Add it in Preferences." : nil
+                ? "No API key for \(config.provider.displayName) on this Mac. Add it in Settings." : nil
         }
     }
 }

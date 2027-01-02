@@ -243,7 +243,17 @@ func runSnapshot() -> Int32 {
     app.setActivationPolicy(.prohibited)
     app.finishLaunching()
     let image: NSImage?
-    if hasFlag("--composer") {
+    if let tab = flag("--settings").flatMap(Int.init) {
+        var config = ProseConfig.default
+        config.provider = flag("--provider").flatMap(LLMProvider.init(rawValue:)) ?? .claudeSubscription
+        config.model = config.provider.defaultModel
+        if let n = flag("--rules").flatMap(Int.init) { config.rules = (1...n).map { "Sample rule \($0)" } }
+        let model = SettingsModel(config: config)
+        model.ai = .ready
+        image = SettingsWindow(model: model).renderForSnapshot(tab: tab)
+    } else if hasFlag("--setup") {
+        image = SetupSnapshot.render(done: !hasFlag("--todo"))
+    } else if hasFlag("--composer") {
         let good = PromptReading(goal: "approve it and have it shipped", levels: [.clear: 3, .complete: 3, .correct: 3, .prose: 3])
         let short = PromptReading(
             goal: "check that the last change works", unclear: "which change", levels: [.clear: 1, .complete: 1, .correct: 3, .prose: 3],
@@ -414,6 +424,16 @@ case "capture-test":
     exit(code)
     #else
     print("unsupported platform"); exit(2)
+    #endif
+
+case "login-item":
+    #if canImport(AppKit)
+    if arguments.count > 1 {
+        do { try LoginItem.set(arguments[1] == "on") } catch {
+            FileHandle.standardError.write(Data("login-item: \(error.localizedDescription)\n".utf8)); exit(1)
+        }
+    }
+    print("login-item: \(LoginItem.isOn ? "on" : "off")")
     #endif
 
 case "snapshot":

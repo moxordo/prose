@@ -38,11 +38,17 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pipeline: RewritePipeline?
     private var presenter: PanelPresenter?
     private var capture: SelectionCapturing?
-    private var triggers: [TriggerSource] = []
     private var forceClick: ForceClickTrigger?
     private var trustTimer: Timer?
-    private var resetAccessibilityMenuItem: NSMenuItem?
-    private var settingsWindow: NSWindow?
+    private let setup = SetupModel()
+    private var setupWindow: NSWindow?
+    private var aiCheck: Task<Void, Never>?
+    private var loginMenuItem: NSMenuItem?
+    private var updateMenuItem: NSMenuItem?
+    private var available: String?
+    private var updateChecked: Date?
+    private var updating = false
+    private var settings: SettingsWindow?
     private var recordMonitors: [Any] = []
     private var recordTap: CFMachPort?
     private var liveCoach: LiveCoach?
@@ -75,26 +81,16 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.capture = CompositeCapture([AXSelectionCapture(), ClipboardCopyCapture()])
         buildPipeline()
 
-        if config.forceClickEnabled {
-            let fc = ForceClickTrigger()
-            self.forceClick = fc
-            armForceClick()
-            triggers.append(fc)
-        }
+        armForceClickIfWanted()
         armHotkey()
         composer = ComposerPanel(config: config)
         armComposer()
         setupLiveCoach()
 
-        let suppressUI = ProcessInfo.processInfo.environment["PROSE_SUPPRESS_AX_PROMPT"] == "1"
-        if !suppressUI {
-            showWelcomeIfNeeded()
-            if !Permissions.isAccessibilityTrusted {
-                Permissions.ensureAccessibility(prompt: true)
-                // A CGEventTap created while untrusted stays dead; re-arm it the
-                // moment the user grants Accessibility, so no relaunch is needed.
-                startTrustPolling()
-            }
+        if ProcessInfo.processInfo.environment["PROSE_SUPPRESS_AX_PROMPT"] != "1" { showSetupIfNeeded() }
+        // scripts/test-install.sh: update as the menu item would.
+        if ProcessInfo.processInfo.environment["PROSE_SMOKE_UPDATE"] == "1" {
+            Updater.install { Log.write("smoke update: \($0)"); NSApp.terminate(nil) }
         }
 
         if let seconds = ProcessInfo.processInfo.environment["PROSE_SMOKE_EXIT_SECONDS"].flatMap(Double.init) {
@@ -159,11 +155,23 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ConfigLoader.save(updated)
         config = ConfigLoader.load()
         liveCoach?.update(config: config)
+        settings?.model.adopt(config)
         refreshMenuItems()
         Log.write("coach: toggled \(config.coach.enabled ? "on" : "off") from menu")
         if config.coach.enabled && !Permissions.isAccessibilityTrusted {
             Permissions.ensureAccessibility(prompt: true)
             startTrustPolling()
+        }
+    }
+
+    private func armForceClickIfWanted() {
+        if config.forceClickEnabled, forceClick == nil {
+            forceClick = ForceClickTrigger()
+            armForceClick()
+        } else if !config.forceClickEnabled, let fc = forceClick {
+            fc.stop()
+            forceClick = nil
+            Log.write("force-click off")
         }
     }
 
@@ -180,36 +188,41 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Settings
 
     @objc private func openSettings() {
-        if let window = settingsWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            return
+        if settings == nil {
+            let model = SettingsModel(config: config)
+            model.onChange = { [weak self] in self?.applySettings($0) }
+            model.onKey = { [weak self] in
+                guard let self else { return }
+                self.applySettings(self.config)
+                self.checkAI()
+            }
+            model.onLogin = { [weak self] in self?.setLoginItem($0) }
+            model.onRetry = { [weak self] in self?.checkAI() }
+            settings = SettingsWindow(model: model)
         }
-        let view = SettingsView(
-            config: config,
-            onSave: { [weak self] updated in self?.applySettings(updated) },
-            onClose: { [weak self] in self?.settingsWindow?.close() }
-        )
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Prose Preferences"
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.center()
-        settingsWindow = window
+        settings?.model.adopt(config)
+        settings?.model.loginItem = LoginItem.isOn
+        checkAI()
         NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        settings?.window.makeKeyAndOrderFront(nil)
     }
 
     private func applySettings(_ updated: ProseConfig) {
+        let old = config
         ConfigLoader.save(updated)
         // Reload so the Keychain-resolved API key is re-attached, then rebuild.
         config = ConfigLoader.load()
+        settings?.model.adopt(config)
+        armForceClickIfWanted()
         buildPipeline()
         armHotkey()  // hotkey may have changed
         composer?.update(config: config)
         armComposer()
         liveCoach?.update(config: config)
         refreshMenuItems()
+        let aiChanged = old.provider != config.provider || old.model != config.model || old.composer.model != config.composer.model
+            || old.ollamaBaseURL != config.ollamaBaseURL || old.apiKey != config.apiKey
+        if aiChanged, setupWindow?.isVisible == true || settings?.window.isVisible == true { checkAI() }
         Log.write("settings saved: rules=\(config.rules.count) prefs=\(config.preferences.count) provider=\(config.provider.rawValue) model=\(config.model) hotkey=\(config.hotkey.label)")
     }
 
@@ -237,9 +250,6 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let imported = try PortableSettings.install(Data(contentsOf: url))
-            // An open Preferences window holds the old values; saving it would undo the import.
-            settingsWindow?.close()
-            settingsWindow = nil
             applySettings(imported)
             Task { @MainActor in
                 guard let problem = await BackendCheck.problem(with: self.config) else { return }
@@ -263,7 +273,13 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.trustTimer = nil
                 Log.write("accessibility granted at runtime → re-arming force-click")
                 self.armForceClick()
+                self.setup.accessibility = true
+                self.setup.showReset = false
                 self.refreshMenuItems()
+                if let window = self.setupWindow, window.isVisible {
+                    NSApp.activate(ignoringOtherApps: true)
+                    window.makeKeyAndOrderFront(nil)
+                }
             }
         }
     }
@@ -295,7 +311,9 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let coachItem = action("Live Coach (suggest at typing pauses)", #selector(toggleLiveCoach))
         menu.addItem(coachItem)
         coachMenuItem = coachItem
-        menu.addItem(action("Preferences…", #selector(openSettings), key: ","))
+        menu.addItem(.separator())
+        menu.addItem(action("Setup…", #selector(openSetup)))
+        menu.addItem(action("Settings…", #selector(openSettings), key: ","))
         menu.addItem(action("Export Settings…", #selector(exportSettings)))
         menu.addItem(action("Import Settings…", #selector(importSettings)))
         menu.addItem(.separator())
@@ -310,16 +328,24 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(modelItem)
         modelMenuItem = modelItem
 
-        let axItem = action("", #selector(openAccessibility))
+        let axItem = action("⚠️ Grant Accessibility…", #selector(openSetup))
         menu.addItem(axItem)
         accessibilityMenuItem = axItem
-        let resetItem = action("Reset Accessibility grant & re-prompt…", #selector(resetAccessibilityGrant))
-        menu.addItem(resetItem)
-        resetAccessibilityMenuItem = resetItem
 
         menu.addItem(.separator())
-        menu.addItem(action("Record force-click test (20s)", #selector(recordForceClickTest)))
-        menu.addItem(action("Open Log", #selector(openLog)))
+        let loginMenuItem = action("Open at Login", #selector(toggleLoginItem))
+        menu.addItem(loginMenuItem)
+        self.loginMenuItem = loginMenuItem
+        let updateItem = action("", #selector(updateClicked))
+        menu.addItem(updateItem)
+        updateMenuItem = updateItem
+        let help = NSMenu()
+        help.addItem(action("Open Log", #selector(openLog)))
+        help.addItem(action("Reset Accessibility Grant…", #selector(resetAccessibilityGrant)))
+        help.addItem(action("Record Force-Click Test (20 s)", #selector(recordForceClickTest)))
+        let helpItem = NSMenuItem(title: "Troubleshooting", action: nil, keyEquivalent: "")
+        helpItem.submenu = help
+        menu.addItem(helpItem)
         menu.addItem(.separator())
         menu.addItem(action("Quit Prose", #selector(quit), key: "q"))
 
@@ -337,8 +363,10 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         providerMenuItem?.title = config.provider.displayName
         modelMenuItem?.title = "Model: \(config.model.isEmpty ? "default" : config.model)"
         let trusted = Permissions.isAccessibilityTrusted
-        accessibilityMenuItem?.title = trusted ? "Accessibility: granted ✓" : "⚠️ Grant Accessibility…"
-        resetAccessibilityMenuItem?.isHidden = trusted
+        accessibilityMenuItem?.isHidden = trusted
+        loginMenuItem?.state = LoginItem.isOn ? .on : .off
+        updateMenuItem?.title = updating ? "Updating…" : available.map { "Update to \($0)" } ?? "Check for Updates…"
+        updateMenuItem?.isEnabled = !updating
     }
 
     private func action(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {
@@ -350,53 +378,131 @@ public final class MenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // NSMenuDelegate: refresh live state (esp. the Accessibility grant) on open.
     public func menuNeedsUpdate(_ menu: NSMenu) {
         refreshMenuItems()
+        checkForUpdate()
     }
 
-    // MARK: Welcome
+    // MARK: Setup
 
-    private func showWelcomeIfNeeded() {
-        let trusted = Permissions.isAccessibilityTrusted
+    /// Opens by itself until the setup is complete. Later from the menu.
+    private func showSetupIfNeeded() {
         let welcomed = UserDefaults.standard.bool(forKey: "prose.welcomed")
-        // Nag until setup is complete; once trusted and welcomed, stay quiet.
-        guard !trusted || !welcomed else { return }
+        guard !Permissions.isAccessibilityTrusted || !welcomed else { return }
+        openSetup()
+    }
+
+    @objc private func openSetup() {
         UserDefaults.standard.set(true, forKey: "prose.welcomed")
-
-        let alert = NSAlert()
-        alert.messageText = "Prose is running ✨"
-        let signature = Permissions.signature
-        let staleNote = signature.adHoc
-            ? "this build is ad-hoc signed, so the grant resets on every rebuild"
-            : "this build is signed as “\(signature.summary)”, so from now on the grant persists across rebuilds"
-        let axLine = trusted
-            ? "Accessibility: granted ✓"
-            : """
-            ⚠️ Accessibility is NOT granted — it's required to read your selection and to trigger on force-click.
-            If Prose already shows as ON in the list, that grant belongs to an older build (\(staleNote)). Use “Reset & re-grant”, then switch Prose on again. No relaunch needed — Prose re-arms itself.
-            """
-        alert.informativeText = """
-            Press \(config.composer.hotkey.label) in any app to write a prompt.
-            Select text, then press \(config.hotkey.label) or force-click it, to get a clearer rewrite.
-
-            The ✨ icon lives in your menu bar (it may be hidden behind the notch if your menu bar is full). Use it to trigger a rewrite or quit.
-
-            \(axLine)
-
-            Diagnostics log: ~/Library/Logs/Prose.log
-            """
-        NSApp.activate(ignoringOtherApps: true)
-        if !trusted {
-            alert.addButton(withTitle: "Open Accessibility Settings")
-            alert.addButton(withTitle: "Reset & re-grant")
-            alert.addButton(withTitle: "Later")
-            switch alert.runModal() {
-            case .alertFirstButtonReturn: openAccessibility()
-            case .alertSecondButtonReturn: resetAccessibilityGrant()
-            default: break
-            }
-        } else {
-            alert.addButton(withTitle: "Got it")
-            alert.runModal()
+        if setupWindow == nil {
+            let view = SetupView(
+                model: setup,
+                allow: { [weak self] in self?.allowAccessibility() },
+                reset: { [weak self] in self?.resetAccessibilityGrant() },
+                chooseAI: { [weak self] in self?.openSettings() },
+                retryAI: { [weak self] in self?.checkAI() },
+                setLogin: { [weak self] in self?.setLoginItem($0) },
+                importSettings: { [weak self] in self?.importSettings() },
+                done: { [weak self] in self?.setupWindow?.close() })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Prose"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            setupWindow = window
         }
+        setup.accessibility = Permissions.isAccessibilityTrusted
+        setup.loginItem = LoginItem.isOn
+        checkAI()
+        if !setup.accessibility { startTrustPolling() }
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func checkAI() {
+        setup.hotkey = config.composer.hotkey.label
+        setup.aiName = config.provider.displayName
+        setup.ai = .checking
+        settings?.model.ai = .checking
+        aiCheck?.cancel()
+        let config = self.config
+        aiCheck = Task { [weak self] in
+            let problem = await BackendCheck.liveProblem(with: config)
+            guard !Task.isCancelled else { return }
+            Log.write("setup: AI \(problem ?? "ready")")
+            self?.setup.ai = problem.map { .problem($0) } ?? .ready
+            self?.settings?.model.ai = problem.map { .problem($0) } ?? .ready
+        }
+    }
+
+    private func allowAccessibility() {
+        openAccessibility()
+        startTrustPolling()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            if !Permissions.isAccessibilityTrusted { self?.setup.showReset = true }
+        }
+    }
+
+    private func setLoginItem(_ on: Bool) {
+        do {
+            try LoginItem.set(on)
+            setup.loginProblem = nil
+        } catch {
+            setup.loginProblem = "macOS refused: \(error.localizedDescription)"
+        }
+        setup.loginItem = LoginItem.isOn
+        settings?.model.loginItem = LoginItem.isOn
+        refreshMenuItems()
+        Log.write("login item: \(LoginItem.isOn)")
+    }
+
+    @objc private func toggleLoginItem() { setLoginItem(!LoginItem.isOn) }
+
+    // MARK: Updates
+
+    /// Looks for a release when the menu opens, at most once a day.
+    private func checkForUpdate() {
+        guard available == nil, updateChecked.map({ Date().timeIntervalSince($0) > 86_400 }) ?? true else { return }
+        updateChecked = Date()
+        Task { [weak self] in
+            guard let latest = try? await Updater.latest(), Updater.isNewer(latest, than: ProseVersion.current) else { return }
+            self?.available = latest
+            self?.refreshMenuItems()
+        }
+    }
+
+    @objc private func updateClicked() {
+        if available != nil { return startUpdate() }
+        Task { [weak self] in
+            let text: String
+            do {
+                let latest = try await Updater.latest()
+                if Updater.isNewer(latest, than: ProseVersion.current) {
+                    self?.available = latest
+                    self?.startUpdate()
+                    return
+                }
+                text = "Prose \(ProseVersion.current) is the latest version."
+            } catch { text = "Prose could not check for updates. \(error.localizedDescription)" }
+            self?.tell(text)
+        }
+    }
+
+    private func startUpdate() {
+        guard !updating else { return }
+        updating = true
+        refreshMenuItems()
+        Updater.install { [weak self] reason in
+            self?.updating = false
+            self?.refreshMenuItems()
+            self?.tell("Prose was not updated. Your current version still works.", reason)
+        }
+    }
+
+    private func tell(_ text: String, _ detail: String = "") {
+        let alert = NSAlert()
+        alert.messageText = text
+        alert.informativeText = detail
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     // MARK: Actions

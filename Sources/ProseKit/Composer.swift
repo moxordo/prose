@@ -38,7 +38,7 @@ protocol ComposerSuggesting: AnyObject, Sendable {
 
 func makeComposerSuggester(config: ProseConfig) -> ComposerSuggesting {
     config.provider == .claudeSubscription
-        ? WarmClaudeSuggester(model: config.composer.model ?? "sonnet")
+        ? WarmClaudeSuggester(model: config.composer.model ?? "sonnet", system: PromptReader.systemPrompt(rules: config.rules, preferences: config.preferences))
         : BackendSuggester(config: config)
 }
 
@@ -48,7 +48,7 @@ final class BackendSuggester: ComposerSuggesting {
 
     init(config: ProseConfig) {
         var c = config
-        c.systemPrompt = PromptReader.systemPrompt
+        c.systemPrompt = PromptReader.systemPrompt(rules: config.rules, preferences: config.preferences)
         c.rules = []
         c.preferences = []
         if let model = config.composer.model { c.model = model }
@@ -69,11 +69,15 @@ final class BackendSuggester: ComposerSuggesting {
 /// the popup is open. Each process answers once, and nothing waits when it is closed.
 final class WarmClaudeSuggester: ComposerSuggesting, @unchecked Sendable {
     private let model: String
+    private let system: String
     private let lock = NSLock()
     private var open = false
     private var waiting: ClaudeStreamProcess?
 
-    init(model: String) { self.model = model }
+    init(model: String, system: String = PromptReader.systemPrompt(rules: [], preferences: [])) {
+        self.model = model
+        self.system = system
+    }
     deinit { waiting?.kill() }
 
     func prepare() {
@@ -102,7 +106,7 @@ final class WarmClaudeSuggester: ComposerSuggesting, @unchecked Sendable {
         }
         var env = await CLIEnvironment.environment(for: claude)
         env["MAX_THINKING_TOKENS"] = "0"
-        return try ClaudeStreamProcess(executable: claude, model: model, system: PromptReader.systemPrompt, environment: env)
+        return try ClaudeStreamProcess(executable: claude, model: model, system: system, environment: env)
     }
 
     func read(_ draft: String, context: PromptContext) async throws -> PromptReading {
@@ -144,7 +148,7 @@ final class ClaudeStreamProcess: @unchecked Sendable {
     var isRunning: Bool { process.isRunning }
     func kill() { if process.isRunning { process.terminate() } }
 
-    func ask(_ text: String, timeout: TimeInterval = 20) async throws -> String {
+    func ask(_ text: String, timeout: TimeInterval = 40) async throws -> String {
         let body: [String: Any] = ["type": "user", "message": ["role": "user", "content": text]]
         try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: body) + Data("\n".utf8))
         try input.fileHandleForWriting.close()

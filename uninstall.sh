@@ -6,6 +6,9 @@ set -euo pipefail
 BUNDLE_ID="com.moxordo.prose"
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 
+BIN="$HOME/Applications/Prose.app/Contents/MacOS/prose"
+"$BIN" login-item off >/dev/null 2>&1 || true
+
 say "Quitting Prose…"
 pkill -f "Prose.app/Contents/MacOS/prose" 2>/dev/null || true
 

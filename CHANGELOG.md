@@ -11,6 +11,13 @@ All notable changes to Prose are documented here. The format follows
 ### Added
 - **New prompt popup (⌥⌘P).** Write a prompt in a small box over any app. Return pastes it into that app. At a pause, Prose shows the goal it understood, scores the draft on four criteria, lists what to improve, and opens a better version on request (↓).
 - **Read the window behind the popup (⌘L).** Sends its text, not a screenshot, and only when you press the key.
+- **Setup window.** Checks that the AI answers, guides the Accessibility grant, and offers to open Prose at login. It replaces the two first-launch dialogs.
+- **Check for Updates…** in the ✨ menu installs a new release in one click. It refuses a download with a different signature.
+
+### Changed
+- **Settings** has three tabs (General, Shortcuts, Style), and changes apply at once. New there: the popup's own model, the Ollama server, force-click, scores on or off, and Live Coach. Creativity shows only for Ollama, the only backend that uses it.
+- Your rules and preferences now shape the popup too.
+- The installer keeps the old app until the new one is in place.
 
 ## [0.3.1] — 2027-01-02
 

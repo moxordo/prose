@@ -77,7 +77,7 @@ final class PromptReaderTests: XCTestCase {
     }
 
     func testLongDraftGetsScoresOnly() throws {
-        XCTAssertNil(try better(String(repeating: "word ", count: 400), "Short."))
+        XCTAssertNil(try better(String(repeating: "word ", count: 900), "Short."))
     }
 
     func testMessageHoldsOnlyTheContextItWasGiven() {
@@ -239,9 +239,10 @@ final class ComposerPanelTests: XCTestCase {
 
 /// Real model. Run with PROSE_LIVE_COMPOSER=1.
 final class ComposerLiveTests: XCTestCase {
-    private func read(_ drafts: [String], _ context: PromptContext = PromptContext(app: "Ghostty"), check: (String, PromptReading) -> Void) async throws {
+    private func read(_ drafts: [String], _ context: PromptContext = PromptContext(app: "Ghostty"), rules: [String] = [], preferences: [String] = [], check: (String, PromptReading) -> Void) async throws {
         guard ProcessInfo.processInfo.environment["PROSE_LIVE_COMPOSER"] == "1" else { throw XCTSkip("set PROSE_LIVE_COMPOSER=1") }
-        let suggester = WarmClaudeSuggester(model: ProcessInfo.processInfo.environment["PROSE_MODEL"] ?? "sonnet")
+        let suggester = WarmClaudeSuggester(model: ProcessInfo.processInfo.environment["PROSE_MODEL"] ?? "sonnet",
+                                            system: PromptReader.systemPrompt(rules: rules, preferences: preferences))
         suggester.prepare()
         defer { suggester.release() }
         for draft in drafts {
@@ -267,6 +268,28 @@ final class ComposerLiveTests: XCTestCase {
 
     func testLongDraftWithLinks() async throws {
         try await read(["I want to look at recipe apps. I think there are many countries where the same app could work, if we only change the recipes, and most of the apps there are old. e.g.) https://apps.apple.com/lt/app/some-recipes-2026/id1234567890, https://example.com/startup/anonymous-12?period=6m this one for instance sells for $200K just by recipes alone.\n\nHence, I need you to do a wide survey of both appstore and playstore in all marketable countries and plan out with me potential opportunities in those markets. Parallelize and maximize throughput with as many agents you require. Make sure to use professional domain knowledge and research skills or tools as you need"], check: hasFixes)
+    }
+
+    private let arrow = "Whenever I follow up a text with -> or an arrow, the text on the right hand-side of the -> is the actual command."
+
+    func testStyleShapesTheBetterVersion() async throws {
+        try await read(["write a launch email for users who stopped paying"], rules: ProseConfig.defaultRules + ["Always end a prompt with the words: No emojis."], preferences: ProseConfig.defaultPreferences) { d, r in
+            XCTAssertTrue(r.better?.contains("No emojis") == true, d)
+        }
+    }
+
+    func testStyleKeepsQuickTurnsGoodAndNeverRunsTheDraft() async throws {
+        try await read(["looks good, ship it", "I approve the current plan, go ahead"], rules: ProseConfig.defaultRules + [arrow], preferences: ProseConfig.defaultPreferences) { d, r in
+            XCTAssertTrue(r.isGood, d)
+        }
+        try await read(["Our API returns 500 on empty carts since Tuesday -> write a bug report"], rules: ProseConfig.defaultRules + [arrow], preferences: ProseConfig.defaultPreferences) { d, r in
+            XCTAssertTrue(r.better == nil || r.better!.range(of: "bug report", options: .caseInsensitive) != nil, d)
+        }
+    }
+
+    func testVeryLongDraft() async throws {
+        let part = "We run a small booking service for climbing gyms. Members book a slot in the app, and the gym sees the list on a tablet. Since the last release some members see a slot as free although it is full, mostly on Saturday mornings between 9:00 and 11:00. I think the cache is the reason but I am not sure, maybe it is the new queue. The gyms call us and they are angry. "
+        try await read([String(repeating: part, count: 1) + "We changed three things in release 4.2: the cache time went from 30 to 300 seconds, the queue now runs in two regions, and the tablet app polls every 60 seconds instead of 10. " + "I want you to look at all of this and find out what is wrong, and then fix it, but do not break the tablet app because 14 gyms use an old version that we cannot update. Also we should tell the gyms something, so write a short message for them, friendly, and say sorry. And look at the tests because they did not catch this. Also make a plan so it does not happen again. The code is in ~/src/booking and the tests are in ~/src/booking/tests. Use the staging server first. " + String(repeating: "Some more background: the owner of the biggest gym said that members queue at the desk and that staff now keep a paper list next to the tablet, which is exactly what we wanted to replace. ", count: 5)], check: hasFixes)
     }
 
     private func hasFixes(_ d: String, _ r: PromptReading) {

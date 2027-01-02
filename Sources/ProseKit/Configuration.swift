@@ -11,11 +11,11 @@ public enum LLMProvider: String, Codable, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .claudeSubscription: return "Claude (subscription · CLI)"
-        case .codexSubscription: return "Codex (ChatGPT subscription · CLI)"
-        case .anthropicAPI: return "Claude (API key)"
-        case .ollama: return "Ollama (local / cloud)"
-        case .openai: return "OpenAI / ChatGPT"
+        case .claudeSubscription: return "Claude subscription"
+        case .codexSubscription: return "ChatGPT subscription (Codex)"
+        case .anthropicAPI: return "Claude API key"
+        case .ollama: return "Ollama"
+        case .openai: return "OpenAI API key"
         }
     }
 

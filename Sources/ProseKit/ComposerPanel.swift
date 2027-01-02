@@ -254,7 +254,7 @@ public final class ComposerPanel: NSObject, NSTextViewDelegate, NSWindowDelegate
         readingWindow = false
         windowFailed = text == nil
         windowText = text
-        Log.write("composer: window \(text.map { "read, \($0.count) chars" } ?? "not readable")")
+        Log.write("composer: window \(text.map { "read, \($0.count) chars" } ?? "not readable") ← \(from.bundleIdentifier ?? "?")")
         text == nil ? layout() : askAgain()
     }
 
