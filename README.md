@@ -111,7 +111,7 @@ Pick a provider in **Preferences… (⌘,)** or via `config.json`'s `provider` f
 | Provider (`provider`) | Auth | Default model | Notes |
 |---|---|---|---|
 | **Claude — subscription** (`claude-subscription`) | The signed-in `claude` CLI (your Claude.ai OAuth) | `sonnet` | No API key, no per-token billing; shells out to `claude -p` in isolation mode (no MCP servers, tools, hooks/plugins, or saved transcript — see below) |
-| **Codex — ChatGPT subscription** (`codex-subscription`) | The signed-in `codex` CLI (your ChatGPT plan) | `gpt-5.6-sol` | No API key; shells out to `codex exec` in isolation mode (no MCP servers, hooks, config, or saved session — see below) |
+| **Codex — ChatGPT subscription** (`codex-subscription`) | The signed-in `codex` CLI (your ChatGPT plan) | the CLI's default | No API key; shells out to `codex exec` in isolation mode (no MCP servers, hooks, config, or saved session — see below) |
 | **Claude — API key** (`anthropic`) | `ANTHROPIC_API_KEY` | `claude-opus-4-8` | Anthropic Messages API; no `temperature`, no thinking (fast) |
 | **Ollama** (`ollama`) | optional key | `gemma3:27b` (cloud) / `llama3.2:3b` (local) | `ollamaBaseURL: https://ollama.com` + key, or `http://localhost:11434` |
 | **OpenAI / ChatGPT** (`openai`) | `OPENAI_API_KEY` | `gpt-4o` | Chat Completions API |

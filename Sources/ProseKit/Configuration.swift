@@ -22,7 +22,7 @@ public enum LLMProvider: String, Codable, Sendable, CaseIterable {
     public var defaultModel: String {
         switch self {
         case .claudeSubscription: return "sonnet"       // `claude --model` alias; "" also works
-        case .codexSubscription: return "gpt-5.6-sol"   // `codex -m`; "" = the CLI default
+        case .codexSubscription: return ""  // the CLI picks: ChatGPT plans retire model ids, and a fixed one stops working
         case .anthropicAPI: return "claude-opus-4-8"
         case .ollama: return "gemma3:27b"
         case .openai: return "gpt-4o"
@@ -44,7 +44,7 @@ public enum LLMProvider: String, Codable, Sendable, CaseIterable {
     public var modelPresets: [String] {
         switch self {
         case .claudeSubscription: return ["sonnet", "opus", "haiku"]
-        case .codexSubscription: return ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4-mini"]
+        case .codexSubscription: return [""] + CodexCatalog.models()
         case .anthropicAPI: return ["claude-opus-4-8", "claude-sonnet-5", "claude-haiku-4-5", "claude-opus-4-7"]
         case .ollama: return ["gemma3:27b", "gpt-oss:120b", "llama3.2:3b", "qwen3-coder:480b", "deepseek-v3.1:671b"]
         case .openai: return ["gpt-4o", "gpt-4o-mini", "gpt-4.1"]
@@ -62,6 +62,21 @@ public enum LLMProvider: String, Codable, Sendable, CaseIterable {
     }
 
     public var needsKey: Bool { keychainService != nil }
+}
+
+/// The models the signed-in Codex CLI offers, from the list it caches itself.
+enum CodexCatalog {
+    static func models(
+        cache: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/models_cache.json")
+    ) -> [String] {
+        struct Cache: Decodable {
+            struct Model: Decodable { let slug: String; let visibility: String? }
+            let models: [Model]
+        }
+        guard let data = try? Data(contentsOf: cache),
+              let list = try? JSONDecoder().decode(Cache.self, from: data) else { return [] }
+        return list.models.filter { $0.visibility == "list" }.map(\.slug)
+    }
 }
 
 /// User-facing configuration for Prose.

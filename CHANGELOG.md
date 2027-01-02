@@ -6,6 +6,11 @@ All notable changes to Prose are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] — 2027-01-02
+
+### Fixed
+- Codex backend: the default model `gpt-5.6-sol` no longer works on ChatGPT plans. The default is now the CLI's own choice, and Preferences lists the models the CLI offers.
+
 ## [0.3.0] — 2027-01-02
 
 ### Added
@@ -49,7 +54,8 @@ All notable changes to Prose are documented here. The format follows
 - Force-click trigger (best-effort) with auto re-arm when Accessibility is granted.
 - `install.sh` / `uninstall.sh` build-from-source installer; CLI: `selftest`, `config`, `diagnose`, `snapshot`.
 
-[Unreleased]: https://github.com/moxordo/prose/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/moxordo/prose/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/moxordo/prose/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/moxordo/prose/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/moxordo/prose/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/moxordo/prose/releases/tag/v0.1.0

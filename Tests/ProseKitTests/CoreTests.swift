@@ -120,8 +120,16 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertFalse(LLMProvider.claudeSubscription.needsKey)
         XCTAssertFalse(LLMProvider.codexSubscription.needsKey)
         XCTAssertEqual(LLMProvider.codexSubscription.rawValue, "codex-subscription")
-        XCTAssertEqual(LLMProvider.codexSubscription.defaultModel, "gpt-5.6-sol")
+        XCTAssertEqual(LLMProvider.codexSubscription.defaultModel, "")
         XCTAssertEqual(LLMProvider(rawValue: "codex-subscription"), .codexSubscription)
+    }
+
+    func testCodexCatalogListsVisibleModels() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("codex-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(CodexCatalog.models(cache: url), [])
+        try Data(#"{"models":[{"slug":"a","visibility":"list","x":1},{"slug":"b","visibility":"hide"}]}"#.utf8).write(to: url)
+        XCTAssertEqual(CodexCatalog.models(cache: url), ["a"])
     }
 
     func testLenientPartialDecode() throws {
