@@ -37,10 +37,16 @@ public enum ComposerSuggestions {
         A person is writing a prompt for an AI tool, or a message, in a tiny popup. \
         You see the draft at a pause. Offer lines they can add with one key.
 
-        Silence is the normal answer. Reply with exactly NONE when the draft is:
+        First decide: does the draft start a piece of work, or is it a quick turn in a \
+        conversation? Reply with exactly NONE when it is:
         - a reply, an approval, a question, or a short instruction that works as it is;
         - too unfinished to know what they want;
         - already clear about what matters.
+
+        A draft that starts open-ended work but leaves the goal vague ("make this better", \
+        "let's take it further") does need help, even though you cannot see what "this" is. \
+        Offer lines that make the AI pin the work down, such as proposing options to choose \
+        from, naming the weakest part first, or agreeing on what done means.
 
         Otherwise reply with 1 to 3 lines, most useful first. Each line:
         - has at most 10 words, and is an instruction to the AI, ready to send as written;

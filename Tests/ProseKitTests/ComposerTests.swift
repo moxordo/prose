@@ -158,21 +158,33 @@ final class ComposerPanelTests: XCTestCase {
 
 /// Real model. Run with PROSE_LIVE_COMPOSER=1.
 final class ComposerLiveTests: XCTestCase {
-    func testSilenceAndSuggestions() async throws {
+    func testQuickTurnsStaySilent() async throws {
+        try await check(["I approve the current", "I approve the current plan, go ahead", "what does this error mean?",
+                         "go, merge it and publish v0.3.0", "네 좋아요, 그대로 진행해주세요", "can you make the thing that",
+                         "looks good, ship it", "now run the tests again", "why did you pick that color?", "Now, let's work on"], silent: true)
+    }
+
+    func testTasksGetLines() async throws {
+        try await check(["write a launch email for users who stopped paying", "refactor the billing service from node to go",
+                         "split this migration across 4 agents", "이탈한 유료 고객한테 보낼 복귀 메일 써줘"], silent: false)
+    }
+
+    func testVagueWorkGetsLines() async throws {
+        try await check(["Now, let's work on taking this to the next level.", "make this landing page better",
+                         "let's improve the onboarding", "이제 이걸 한 단계 더 발전시켜 보자"], silent: false)
+    }
+
+    private func check(_ drafts: [String], silent: Bool) async throws {
         guard ProcessInfo.processInfo.environment["PROSE_LIVE_COMPOSER"] == "1" else { throw XCTSkip("set PROSE_LIVE_COMPOSER=1") }
-        let quiet = ["I approve the current", "I approve the current plan, go ahead", "what does this error mean?",
-                     "go, merge it and publish v0.3.0", "네 좋아요, 그대로 진행해주세요", "can you make the thing that"]
-        let help = ["write a launch email for users who stopped paying", "refactor the billing service from node to go",
-                    "split this migration across 4 agents", "이탈한 유료 고객한테 보낼 복귀 메일 써줘"]
         let suggester = WarmClaudeSuggester(model: "sonnet")
         suggester.prepare()
         defer { suggester.release() }
-        for draft in quiet + help {
-            try await Task.sleep(for: .seconds(2))
+        for draft in drafts {
+            try await Task.sleep(for: .seconds(1))
             let start = Date()
             let lines = try await suggester.suggest(for: draft)
             print("LIVE \(Int(Date().timeIntervalSince(start) * 1000))ms \(draft) → \(lines)")
-            XCTAssertEqual(lines.isEmpty, quiet.contains(draft), draft)
+            XCTAssertEqual(lines.isEmpty, silent, draft)
         }
     }
 }
