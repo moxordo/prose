@@ -12,9 +12,10 @@
 # What it does:
 #   1. Installs Prose.app -> ~/Applications
 #   2. Writes a default config -> ~/.config/prose/config.json  (if absent)
-#   3. Launches the app (grant Accessibility when prompted)
+#   3. Launches the app. Its setup window does the rest.
 #
 # Environment: PROSE_VERSION=v0.3.0 pins a release. PROSE_NO_LAUNCH=1 skips the launch.
+# PROSE_UPDATE=1 is set by "Check for Updates…" in the app.
 set -euo pipefail
 
 REPO="moxordo/prose"
@@ -59,15 +60,24 @@ else
 fi
 codesign --verify --strict "$NEW" 2>/dev/null || fail "The new app has a broken signature. Nothing was changed."
 
-# 2. Replace the installed app.
+# 2. Replace the installed app. The old one stays until the new one is in place.
 requirement() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^.*designated => //p'; }
 OLD_REQ=""; [ -d "$APP" ] && OLD_REQ="$(requirement "$APP" || true)"
 NEW_REQ="$(requirement "$NEW" || true)"
-say "Installing -> $APP"
-pkill -f "$APP/Contents/MacOS/prose" 2>/dev/null && sleep 1 || true
+# An update from inside the app must come from the same signer.
+if [ -n "${PROSE_UPDATE:-}" ] && [ "$OLD_REQ" != "$NEW_REQ" ]; then
+  fail "The download has a different signature than this copy of Prose. If you built Prose yourself, update it from your clone. Nothing was changed."
+fi
+say "Installing to ~/Applications"
 mkdir -p "$HOME/Applications"
-rm -rf "$APP"
-ditto "$NEW" "$APP"
+STAGED="$HOME/Applications/.Prose-new.app"; OLD="$HOME/Applications/.Prose-old.app"
+rm -rf "$STAGED" "$OLD"
+ditto "$NEW" "$STAGED" || { rm -rf "$STAGED"; fail "Could not copy the new app. Nothing was changed."; }
+# -a: in an update, the running app is the parent of this script, which pkill skips by default.
+pkill -a -f "$APP/Contents/MacOS/prose" 2>/dev/null && sleep 1 || true
+[ ! -d "$APP" ] || mv "$APP" "$OLD"
+mv "$STAGED" "$APP" || { [ ! -d "$OLD" ] || mv "$OLD" "$APP"; fail "Could not replace the app. The old one is still there."; }
+rm -rf "$OLD"
 # macOS ties the Accessibility grant to the signature. After a signature change,
 # the old entry still shows ON but does nothing, so clear it for a clean prompt.
 if [ -n "$OLD_REQ" ] && [ "$OLD_REQ" != "$NEW_REQ" ]; then
@@ -100,9 +110,6 @@ if [ -z "${PROSE_NO_LAUNCH:-}" ]; then
   open "$APP"
 fi
 
-say "Done: $("$APP/Contents/MacOS/prose" version)"
-echo "    • Grant Accessibility when prompted (System Settings → Privacy & Security → Accessibility)."
-echo "    • Trigger: select text anywhere → ⌥⌘R (or force-click)."
-echo "    • Backend and API keys: menu-bar ✨ → Preferences…  (⌘,)"
-echo "    • Settings from another Mac: menu-bar ✨ → Import Settings…"
-echo "    • Logs: ~/Library/Logs/Prose.log"
+say "Installed $("$APP/Contents/MacOS/prose" version)"
+echo "    Finish in the setup window, then press ⌥⌘P in any app."
+echo "    Prose lives in the menu bar: ✨"

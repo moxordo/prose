@@ -6,10 +6,21 @@ All notable changes to Prose are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.3.1] — 2027-01-02
+## [0.4.0] — 2027-01-02
+
+### Added
+- **New prompt popup (⌥⌘P).** Write a prompt in a small box over any app. Return pastes it into that app. At a pause, Prose shows the goal it understood, scores the draft on four criteria, lists what to improve, and opens a better version on request (↓).
+- **Read the window behind the popup (⌘L).** Sends its text, not a screenshot, and only when you press the key.
+- **Setup window.** Checks that the AI answers, guides the Accessibility grant, and offers to open Prose at login. It replaces the two first-launch dialogs.
+- **Check for Updates…** in the ✨ menu installs a new release in one click. It refuses a download with a different signature.
+
+### Changed
+- **Settings** has three tabs (General, Shortcuts, Style), and changes apply at once. New there: the popup's own model, the Ollama server, force-click, scores on or off, and Live Coach. Creativity shows only for Ollama, the only backend that uses it.
+- Your rules and preferences now shape the popup too.
+- The installer keeps the old app until the new one is in place.
 
 ### Fixed
-- Codex backend: the default model `gpt-5.6-sol` no longer works on ChatGPT plans. The default is now the CLI's own choice, and Preferences lists the models the CLI offers.
+- Codex backend: the default model `gpt-5.6-sol` no longer works on ChatGPT plans. The default is now the CLI's own choice, and Settings lists the models the CLI offers.
 
 ## [0.3.0] — 2027-01-02
 
@@ -54,8 +65,8 @@ All notable changes to Prose are documented here. The format follows
 - Force-click trigger (best-effort) with auto re-arm when Accessibility is granted.
 - `install.sh` / `uninstall.sh` build-from-source installer; CLI: `selftest`, `config`, `diagnose`, `snapshot`.
 
-[Unreleased]: https://github.com/moxordo/prose/compare/v0.3.1...HEAD
-[0.3.1]: https://github.com/moxordo/prose/compare/v0.3.0...v0.3.1
+[Unreleased]: https://github.com/moxordo/prose/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/moxordo/prose/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moxordo/prose/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/moxordo/prose/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/moxordo/prose/releases/tag/v0.1.0

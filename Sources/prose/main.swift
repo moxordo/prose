@@ -52,6 +52,7 @@ func printUsage() {
                                   from the focused field (needs Accessibility)
       prose snapshot [--out P]    Render the panel UI to a PNG (default /tmp/prose-panel.png)
                                   --coach renders the Live Coach panel instead
+                                  --composer renders the prompt popup [--text T] [--quiet|--long] [--preview] [--window]
       prose config                Show resolved configuration (key redacted)
       prose export [FILE]         Write settings as JSON (stdout without FILE; no API keys)
       prose import FILE           Replace this Mac's settings; the old ones are backed up
@@ -242,7 +243,33 @@ func runSnapshot() -> Int32 {
     app.setActivationPolicy(.prohibited)
     app.finishLaunching()
     let image: NSImage?
-    if hasFlag("--coach") {
+    if let tab = flag("--settings").flatMap(Int.init) {
+        var config = ProseConfig.default
+        config.provider = flag("--provider").flatMap(LLMProvider.init(rawValue:)) ?? .claudeSubscription
+        config.model = config.provider.defaultModel
+        if let n = flag("--rules").flatMap(Int.init) { config.rules = (1...n).map { "Sample rule \($0)" } }
+        let model = SettingsModel(config: config)
+        model.ai = .ready
+        image = SettingsWindow(model: model).renderForSnapshot(tab: tab)
+    } else if hasFlag("--setup") {
+        image = SetupSnapshot.render(done: !hasFlag("--todo"))
+    } else if hasFlag("--composer") {
+        let good = PromptReading(goal: "approve it and have it shipped", levels: [.clear: 3, .complete: 3, .correct: 3, .prose: 3])
+        let short = PromptReading(
+            goal: "check that the last change works", unclear: "which change", levels: [.clear: 1, .complete: 1, .correct: 3, .prose: 3],
+            fixes: [.clear: "Names the last change", .complete: "Asks for proof that it works"],
+            better: "Does ⟦the last change⟧ work properly now? ⟦Run it and show me the result.⟧")
+        let long = PromptReading(
+            goal: "find the best countries for a recipe app", unclear: "your budget", levels: [.clear: 3, .complete: 2, .correct: 2, .prose: 2],
+            fixes: [.complete: "Asks for a ranked shortlist with evidence", .correct: "Checks the download figure first", .prose: "Puts the task first and cuts repetition"],
+            better: "Survey recipe apps on the App Store and Google Play in every major market, then plan the best opportunities with me.\n\nI assume the same product can work in many countries with local recipes. ⟦Test this instead of taking it as given.⟧ One example app claims 40,000 downloads a month. ⟦Check that figure first.⟧\n\nUse parallel agents, one per region. ⟦Return a ranked list of five countries, with demand, competition, price, and sources for each.⟧ Wait for my pick before you plan further.")
+        let longText = "I want to look at recipe apps. I think there are many countries where the same app could work, if we only change the recipes, and most of the apps there are old. For example there is one app that gets 40,000 downloads a month just from simple local recipes.\n\nHence, I need you to do a wide survey of both the App Store and Google Play in all major countries and plan out with me potential opportunities in those markets. Parallelize with as many agents as you need, and make sure to use research skills or tools."
+        let quiet = hasFlag("--quiet")
+        image = ComposerPanel(config: .default).renderForSnapshot(
+            text: flag("--text") ?? (quiet ? "looks good, ship it" : hasFlag("--long") ? longText : "Does this work properly now"),
+            reading: quiet ? good : hasFlag("--long") ? long : short,
+            preview: hasFlag("--preview"), app: "Ghostty", usingWindow: hasFlag("--window"))
+    } else if hasFlag("--coach") {
         let coach = CoachPanelPresenter()
         coach.model.appName = "Ghostty"
         coach.model.intent = "Add a live prompt coach to Prose"
@@ -397,6 +424,16 @@ case "capture-test":
     exit(code)
     #else
     print("unsupported platform"); exit(2)
+    #endif
+
+case "login-item":
+    #if canImport(AppKit)
+    if arguments.count > 1 {
+        do { try LoginItem.set(arguments[1] == "on") } catch {
+            FileHandle.standardError.write(Data("login-item: \(error.localizedDescription)\n".utf8)); exit(1)
+        }
+    }
+    print("login-item: \(LoginItem.isOn ? "on" : "off")")
     #endif
 
 case "snapshot":

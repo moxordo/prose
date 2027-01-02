@@ -61,7 +61,7 @@ public enum ProviderError: LocalizedError {
     case missingKey(String)
     public var errorDescription: String? {
         switch self {
-        case .missingKey(let p): return "No API key set for \(p). Add it in Preferences."
+        case .missingKey(let p): return "No API key set for \(p). Add it in Settings."
         }
     }
 }

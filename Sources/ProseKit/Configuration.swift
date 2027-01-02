@@ -11,11 +11,11 @@ public enum LLMProvider: String, Codable, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .claudeSubscription: return "Claude (subscription · CLI)"
-        case .codexSubscription: return "Codex (ChatGPT subscription · CLI)"
-        case .anthropicAPI: return "Claude (API key)"
-        case .ollama: return "Ollama (local / cloud)"
-        case .openai: return "OpenAI / ChatGPT"
+        case .claudeSubscription: return "Claude subscription"
+        case .codexSubscription: return "ChatGPT subscription (Codex)"
+        case .anthropicAPI: return "Claude API key"
+        case .ollama: return "Ollama"
+        case .openai: return "OpenAI API key"
         }
     }
 
@@ -107,6 +107,8 @@ public struct ProseConfig: Codable, Sendable, Equatable {
     public var preferences: [String]
     /// Live Coach: suggestions at typing pauses (off by default).
     public var coach: CoachConfig
+    /// The prompt popup.
+    public var composer: ComposerConfig
 
     public init(
         provider: LLMProvider = .ollama,
@@ -120,7 +122,8 @@ public struct ProseConfig: Codable, Sendable, Equatable {
         forceClickEnabled: Bool = true,
         rules: [String] = ProseConfig.defaultRules,
         preferences: [String] = ProseConfig.defaultPreferences,
-        coach: CoachConfig = .default
+        coach: CoachConfig = .default,
+        composer: ComposerConfig = .default
     ) {
         self.provider = provider
         self.ollamaBaseURL = ollamaBaseURL
@@ -134,6 +137,7 @@ public struct ProseConfig: Codable, Sendable, Equatable {
         self.rules = rules
         self.preferences = preferences
         self.coach = coach
+        self.composer = composer
     }
 
     public static let `default` = ProseConfig()
@@ -149,7 +153,7 @@ public struct ProseConfig: Codable, Sendable, Equatable {
     ]
 
     private enum CodingKeys: String, CodingKey {
-        case provider, ollamaBaseURL, model, apiKey, temperature, systemPrompt, requestTimeout, hotkey, forceClickEnabled, rules, preferences, coach
+        case provider, ollamaBaseURL, model, apiKey, temperature, systemPrompt, requestTimeout, hotkey, forceClickEnabled, rules, preferences, coach, composer
     }
 
     /// Lenient decoding: every field is optional in JSON and falls back to the
@@ -170,6 +174,7 @@ public struct ProseConfig: Codable, Sendable, Equatable {
         self.rules = try c.decodeIfPresent([String].self, forKey: .rules) ?? d.rules
         self.preferences = try c.decodeIfPresent([String].self, forKey: .preferences) ?? d.preferences
         self.coach = try c.decodeIfPresent(CoachConfig.self, forKey: .coach) ?? d.coach
+        self.composer = try c.decodeIfPresent(ComposerConfig.self, forKey: .composer) ?? d.composer
     }
 
     /// The editing instruction. Deliberately strict about returning ONLY the

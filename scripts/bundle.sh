@@ -25,6 +25,7 @@ APP="dist/Prose.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp install.sh "$APP/Contents/Resources/install.sh"   # for "Check for Updates…"
 lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/prose"
 # Stamp the version from Sources/ProseKit/Version.swift (single source of truth).
 VERSION="$(grep -o 'current = "[^"]*"' Sources/ProseKit/Version.swift | cut -d'"' -f2)"

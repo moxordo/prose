@@ -4,7 +4,7 @@
 
 A macOS menu-bar utility: **select text in any app and press ⌥⌘R (or force-click) to get a clearer rewrite** in a floating panel, with Copy / Replace-in-place. Bring your own model: Claude (subscription or API key), Codex (ChatGPT subscription), Ollama (local or cloud), or OpenAI.
 
-You teach it *your* style: editable **Rules** (hard constraints) and **Preferences** (soft guidance) that shape every rewrite.
+You teach it *your* style: rules it must follow and preferences it uses when they help. They shape the prompt popup and every rewrite.
 
 ## Install
 
@@ -12,11 +12,15 @@ You teach it *your* style: editable **Rules** (hard constraints) and **Preferenc
 curl -fsSL https://raw.githubusercontent.com/moxordo/prose/main/install.sh | bash
 ```
 
-Downloads the latest release (Apple silicon and Intel, macOS 14+) into `~/Applications/Prose.app`, writes a default config, and launches it. It needs no Xcode. Then **grant Accessibility** when prompted (System Settings → Privacy & Security → Accessibility): Prose needs it to read your selection and post ⌘V.
+That is all. It puts Prose in `~/Applications` and opens a setup window with three steps that tick themselves off:
 
-**Update:** run the same command again. Your settings stay, and so does the Accessibility grant.
+1. **AI:** Prose picks the `claude` CLI if it is on this Mac, then `codex`, then Ollama, and checks that it answers.
+2. **Accessibility:** press **Allow…** and switch Prose on. Prose needs it to paste, and to read text when you ask.
+3. **Open at login**, if you want it.
 
-**Backend:** the installer picks the `claude` CLI if it is on this Mac, then `codex`, then Ollama Cloud. Change it in **Preferences… (⌘,)**.
+Works on Apple silicon and Intel with macOS 14 or later. It needs no Xcode.
+
+**Update:** ✨ → **Check for Updates…**. Prose looks for a new release at most once a day, when you open the menu. Your settings and the Accessibility grant stay.
 
 **Uninstall:** `curl -fsSL https://raw.githubusercontent.com/moxordo/prose/main/uninstall.sh | bash` (add `-s -- --purge` after `bash` to also drop the config and key).
 
@@ -26,9 +30,9 @@ Downloads the latest release (Apple silicon and Intel, macOS 14+) into `~/Applic
 
 1. On the old Mac: ✨ → **Export Settings…**
 2. Send the file to the new Mac (AirDrop, iCloud Drive).
-3. On the new Mac: ✨ → **Import Settings…**
+3. On the new Mac: **Import settings from another Mac…** in the setup window, or ✨ → **Import Settings…**
 
-The file holds your Rules, Preferences, backend, hotkeys, and Live Coach setup. It never holds API keys. On each Mac, sign in to the `claude` or `codex` CLI, or paste the key in Preferences. Prose tells you after the import if the backend is not ready.
+The file holds your Rules, Preferences, backend, hotkeys, and Live Coach setup. It never holds API keys. On each Mac, sign in to the `claude` or `codex` CLI, or paste the key in Settings. Prose tells you after the import if the backend is not ready.
 
 From a terminal: `~/Applications/Prose.app/Contents/MacOS/prose export FILE` and `… import FILE`. An import keeps the previous settings in `~/.config/prose/config.json.bak`.
 
@@ -44,6 +48,18 @@ git clone https://github.com/moxordo/prose && cd prose
 Needs the Xcode Command Line Tools. The build is signed with your **Apple Development / Developer ID** identity if you have one (override with `PROSE_SIGN_IDENTITY`), so the Accessibility grant survives rebuilds. Without one it gets an ad-hoc signature, and macOS can drop the grant after a rebuild: use **Reset & re-grant** in the app. Switching between a release and a source build changes the signature, so macOS asks for the grant once more.
 </details>
 
+## New prompt — a popup to write in
+
+Press **⌥⌘P** in any app. A small box opens. Write, then press **↩**: Prose pastes the text into the app you came from.
+
+- When you pause, Prose shows the goal it understood and scores the draft: **Clear**, **Complete**, **Correct**, **Prose**. Only the weak scores show, each with what a better version would improve.
+- **↓** opens the better version in the box, with the additions highlighted. **↩** sends what the box shows. **⇥** lets you edit it, and **↑** goes back to your draft.
+- **⌘L** lets Prose read the text of the window behind the box, so it knows what "this" means. Press it again to take the text back.
+- **⇧↩** makes a new line. **Esc** closes the box and keeps your draft.
+- Change the shortcut in **Settings…**. In `~/.config/prose/config.json`, `"composer": {"suggestions": false}` turns scores and prompts off, and `"model"` picks another model for them.
+
+**What your backend gets:** at each pause, the draft, the name of the app behind the box, and the last three prompts you sent to that app from the box. Prose keeps those prompts in memory only. Window text goes along only after you press ⌘L, and only until the box closes. It is text, never a screenshot. Prose never reads password managers or password fields. It masks common API keys and passwords in window text, but it cannot catch every secret.
+
 ## Use
 
 1. Select text anywhere (Slack, Sublime, Terminal, a browser…).
@@ -51,7 +67,7 @@ Needs the Xcode Command Line Tools. The build is signed with your **Apple Develo
 3. The panel streams a rewrite. Act with the mouse or keyboard:
    - **Esc** → Dismiss · **⌘C** → Copy · **⌘↩** → Replace in place
 
-Everything lives under the menu-bar **✨** icon (which may hide behind the notch if your menu bar is full): trigger a rewrite, open **Preferences… (⌘,)**, or quit.
+Everything lives under the menu-bar **✨** icon (which may hide behind the notch if your menu bar is full): trigger a rewrite, open **Settings… (⌘,)**, or quit.
 
 ## Live Coach — suggestions while you type
 
@@ -91,22 +107,22 @@ The coach keeps your **Rules** and drops your **Preferences**, which target copy
 - `prose coach-test --text "…" [--app BUNDLE_ID] [--provider P --model M]` coaches a draft headlessly.
 - Coach events go to `~/Library/Logs/Prose.log`, prefixed `coach:`.
 
-## Preferences — teach it your style
+## Teach it your style
 
-**Preferences… (⌘,)** opens an editor with two lists (one item per line):
+**Settings… (⌘,)** → **Style** has two lists. Both shape the prompt popup and the rewrites:
 
-- **Rules** — hard constraints the model must always follow. Default:
+- **Always** (`rules`): what Prose must follow. Default:
   - *Keep the original language. If the text mixes languages, infer and adapt to the user's own style.*
-- **Preferences** — soft guidance applied when it improves the text. Defaults:
+- **When it helps** (`preferences`): used when they improve the text. Defaults:
   - *Shorter is normally better.*
   - *If a shorter expression is closer to the lingua franca of the domain, suggest it.*
   - *Infer the context the text will appear in and fit that register.*
 
-Plus the **model** and **creativity** (temperature). Saving writes `~/.config/prose/config.json` (your API key stays in the Keychain, never on disk) and applies to the next rewrite immediately.
+Changes apply at once and go to `~/.config/prose/config.json`. Your API key stays in the Keychain.
 
 ## Backends (pluggable)
 
-Pick a provider in **Preferences… (⌘,)** or via `config.json`'s `provider` field:
+Pick a provider in **Settings… (⌘,)** or via `config.json`'s `provider` field:
 
 | Provider (`provider`) | Auth | Default model | Notes |
 |---|---|---|---|
